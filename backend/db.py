@@ -23,6 +23,15 @@ SessionLocal = scoped_session(
 )
 
 
+def configure_db(database_url: str) -> None:
+    """Reconfigure engine and SessionLocal (used by tests and dynamic config)."""
+    global engine
+    SessionLocal.remove()
+    engine.dispose()
+    engine = _make_engine(database_url)
+    SessionLocal.configure(bind=engine)
+
+
 def init_db(target_engine=None) -> None:
     """Create all tables defined on Base.metadata."""
     import backend.models  # noqa: F401 - ensures all models are registered

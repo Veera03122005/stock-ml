@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: smartstock-ai
+    runtime: python
+    plan: free
+    buildCommand: |
+      pip install -r requirements.txt
+      if [ -f frontend/package.json ]; then cd frontend && npm ci && npm run build && cd ..; fi
+      python -c "from backend.db import init_db; init_db()"
+    startCommand: gunicorn "backend.app:create_app()" --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: FLASK_ENV
+        value: production
+      - key: SEED
+        value: "42"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEMO_CITY
+        value: Hyderabad
+      - key: DEMO_COUNTRY_CODE
+        value: IN
+      - key: CORS_ORIGINS
+        value: "*"

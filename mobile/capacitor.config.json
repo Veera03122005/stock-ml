@@ -1,0 +1,12 @@
+{
+  "appId": "app.smartstock.ai",
+  "appName": "SmartStock AI",
+  "webDir": "../frontend/dist",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

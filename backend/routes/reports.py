@@ -1,0 +1,243 @@
+"""Reports, audit log, and evaluation routes."""
+
+import csv
+from datetime import date, datetime, timedelta, timezone
+import json
+from zoneinfo import ZoneInfo
+
+from flask import Blueprint, g, jsonify, request, send_from_directory
+
+from backend.auth.access import (
+    error_response,
+    redact_costs,
+    require_restaurant_access,
+    require_role,
+)
+from backend.config import Config
+from backend.models import AuditLog, DailyEntry, Item
+
+reports_bp = Blueprint("reports", __name__)
+
+
+def _today_in_tz(tz_name: str) -> date:
+    try:
+        return datetime.now(ZoneInfo(tz_name)).date()
+    except Exception:
+        return datetime.now(timezone.utc).date()
+
+
+def _parse_iso_date(val: str | None) -> date | None:
+    if not val:
+        return None
+    try:
+        return date.fromisoformat(val.strip())
+    except ValueError:
+        return None
+
+
+def _read_csv_table(path) -> list[dict]:
+    if not path.is_file():
+        return []
+    with path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        rows = []
+        for row in reader:
+            parsed = {}
+            for k, v in row.items():
+                if v is None or v == "":
+                    parsed[k] = v
+                    continue
+                try:
+                    parsed[k] = float(v) if ("." in v or "e" in v.lower()) else int(v)
+                except ValueError:
+                    parsed[k] = v
+            rows.append(parsed)
+        return rows
+
+
+@reports_bp.get("/api/restaurants/<int:rid>/reports/summary")
+@require_role("owner", "manager")
+@require_restaurant_access("rid")
+def report_summary(rid: int):
+    today_tz = _today_in_tz(g.restaurant.timezone)
+    from_str = request.args.get("from")
+    to_str = request.args.get("to")
+
+    to_date = _parse_iso_date(to_str) if to_str else today_tz
+    from_date = _parse_iso_date(from_str) if from_str else (to_date - timedelta(days=30) if to_date else None)
+    if (from_str and not from_date) or (to_str and not to_date):
+        return error_response("VALIDATION_ERROR", "Invalid 'from' or 'to' date (YYYY-MM-DD).", 400)
+
+    pending_count = (
+        g.db.query(DailyEntry)
+        .filter(DailyEntry.restaurant_id == rid, DailyEntry.status == "submitted")
+        .count()
+    )
+
+    rows = (
+        g.db.query(DailyEntry, Item)
+        .join(Item, Item.id == DailyEntry.item_id)
+        .filter(
+            DailyEntry.restaurant_id == rid,
+            DailyEntry.entry_date >= from_date,
+            DailyEntry.entry_date <= to_date,
+        )
+        .order_by(DailyEntry.entry_date.asc(), Item.id.asc())
+        .all()
+    )
+
+    total_cons = 0.0
+    total_waste = 0.0
+    total_food_cost = 0.0
+    total_waste_cost = 0.0
+
+    by_item_map: dict[int, dict] = {}
+    daily_map: dict[str, dict] = {}
+
+    for entry, item in rows:
+        fc = entry.consumption * item.cost_per_unit
+        wc = entry.wasted * item.cost_per_unit
+        total_cons += entry.consumption
+        total_waste += entry.wasted
+        total_food_cost += fc
+        total_waste_cost += wc
+
+        if item.id not in by_item_map:
+            by_item_map[item.id] = {
+                "item_id": item.id,
+                "item_name": item.name,
+                "unit": item.unit,
+                "consumption_qty": 0.0,
+                "waste_qty": 0.0,
+                "food_cost": 0.0,
+                "waste_cost": 0.0,
+            }
+        bi = by_item_map[item.id]
+        bi["consumption_qty"] = round(bi["consumption_qty"] + entry.consumption, 2)
+        bi["waste_qty"] = round(bi["waste_qty"] + entry.wasted, 2)
+        bi["food_cost"] = round(bi["food_cost"] + fc, 2)
+        bi["waste_cost"] = round(bi["waste_cost"] + wc, 2)
+
+        d_key = entry.entry_date.isoformat()
+        if d_key not in daily_map:
+            daily_map[d_key] = {
+                "date": d_key,
+                "consumption_qty": 0.0,
+                "waste_qty": 0.0,
+                "food_cost": 0.0,
+                "waste_cost": 0.0,
+            }
+        dt = daily_map[d_key]
+        dt["consumption_qty"] = round(dt["consumption_qty"] + entry.consumption, 2)
+        dt["waste_qty"] = round(dt["waste_qty"] + entry.wasted, 2)
+        dt["food_cost"] = round(dt["food_cost"] + fc, 2)
+        dt["waste_cost"] = round(dt["waste_cost"] + wc, 2)
+
+    payload = {
+        "restaurant_id": rid,
+        "from": from_date.isoformat(),
+        "to": to_date.isoformat(),
+        "pending_approvals_count": pending_count,
+        "totals": {
+            "consumption_qty": round(total_cons, 2),
+            "waste_qty": round(total_waste, 2),
+            "food_cost": round(total_food_cost, 2),
+            "waste_cost": round(total_waste_cost, 2),
+        },
+        "by_item": list(by_item_map.values()),
+        "daily_trend": list(daily_map.values()),
+    }
+    return jsonify(redact_costs(payload, g.current_user.role)), 200
+
+
+@reports_bp.get("/api/restaurants/<int:rid>/audit")
+@require_role("owner", "manager")
+@require_restaurant_access("rid")
+def restaurant_audit(rid: int):
+    q = g.db.query(AuditLog).filter(AuditLog.restaurant_id == rid)
+    from_str = request.args.get("from")
+    to_str = request.args.get("to")
+    if from_str:
+        parsed_from = _parse_iso_date(from_str)
+        if not parsed_from:
+            return error_response("VALIDATION_ERROR", "Invalid 'from' date.", 400)
+        start_dt = datetime.combine(parsed_from, datetime.min.time(), tzinfo=timezone.utc)
+        q = q.filter(AuditLog.at >= start_dt)
+    if to_str:
+        parsed_to = _parse_iso_date(to_str)
+        if not parsed_to:
+            return error_response("VALIDATION_ERROR", "Invalid 'to' date.", 400)
+        end_dt = datetime.combine(parsed_to, datetime.max.time(), tzinfo=timezone.utc)
+        q = q.filter(AuditLog.at <= end_dt)
+    rows = q.order_by(AuditLog.at.desc(), AuditLog.id.desc()).limit(200).all()
+    logs = []
+    for row in rows:
+        try:
+            detail = json.loads(row.detail_json) if row.detail_json else {}
+        except Exception:
+            detail = {}
+        logs.append(
+            {
+                "id": row.id,
+                "user_id": row.user_id,
+                "restaurant_id": row.restaurant_id,
+                "action": row.action,
+                "entity": row.entity,
+                "entity_id": row.entity_id,
+                "detail": detail,
+                "at": row.at.isoformat().replace("+00:00", "Z") if row.at else None,
+            }
+        )
+    return jsonify({"logs": logs}), 200
+
+
+@reports_bp.get("/api/evaluation")
+@require_role("owner")
+def get_evaluation():
+    tables_dir = Config.RESULTS_DIR / "tables"
+    charts_dir = Config.RESULTS_DIR / "charts"
+    results_md_path = Config.RESULTS_DIR / "RESULTS.md"
+
+    tables = {
+        "forecast_metrics": _read_csv_table(tables_dir / "forecast_metrics.csv"),
+        "waste_metrics": _read_csv_table(tables_dir / "waste_metrics.csv"),
+        "cold_start": _read_csv_table(tables_dir / "cold_start.csv"),
+        "order_simulation": _read_csv_table(tables_dir / "order_simulation.csv"),
+    }
+
+    charts = []
+    if charts_dir.is_dir():
+        for png in sorted(charts_dir.glob("*.png")):
+            charts.append(
+                {
+                    "name": png.stem,
+                    "title": png.stem.replace("_", " ").title(),
+                    "url": f"/api/evaluation/charts/{png.name}",
+                }
+            )
+
+    results_md = ""
+    if results_md_path.is_file():
+        results_md = results_md_path.read_text(encoding="utf-8")
+
+    return (
+        jsonify(
+            {
+                "disclaimer": "The demo restaurant's 200-day history is synthetic. Weather and holidays are real.",
+                "tables": tables,
+                "charts": charts,
+                "results_markdown": results_md,
+            }
+        ),
+        200,
+    )
+
+
+@reports_bp.get("/api/evaluation/charts/<path:filename>")
+@require_role("owner")
+def get_evaluation_chart(filename: str):
+    charts_dir = Config.RESULTS_DIR / "charts"
+    target = charts_dir / filename
+    if not target.is_file():
+        return error_response("NOT_FOUND", "Chart not found.", 404)
+    return send_from_directory(charts_dir, filename)

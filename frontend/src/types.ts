@@ -1,0 +1,194 @@
+export type Role = "owner" | "manager" | "staff";
+
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  role: Role;
+  restaurant_id?: number;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface Restaurant {
+  id: number;
+  owner_id: number;
+  name: string;
+  city: string;
+  country_code: string;
+  lat: number;
+  lon: number;
+  timezone: string;
+  created_at?: string;
+}
+
+export interface GeocodeCandidate {
+  name: string;
+  country_code: string;
+  admin1: string;
+  lat: number;
+  lon: number;
+  timezone: string;
+}
+
+export interface Item {
+  id: number;
+  restaurant_id: number;
+  name: string;
+  unit: "kg" | "L" | "pcs";
+  shelf_life_days: number;
+  delivery_gap_days: number;
+  cost_per_unit?: number;
+  is_active: boolean;
+}
+
+export interface DailyEntry {
+  id: number;
+  restaurant_id: number;
+  item_id: number;
+  item_name?: string;
+  unit?: string;
+  entry_date: string;
+  opening: number;
+  delivered: number;
+  closing: number;
+  wasted: number;
+  consumption: number;
+  status: "submitted" | "approved";
+  entered_by: number;
+  entered_by_role: Role;
+  approved_by?: number | null;
+  approved_at?: string | null;
+}
+
+export interface ItemMeta {
+  item_id: number;
+  name: string;
+  unit: "kg" | "L" | "pcs";
+  shelf_life_days: number;
+  delivery_gap_days: number;
+  yesterday_closing: number | null;
+}
+
+export interface EntryWarning {
+  item_id: number;
+  code: string;
+  message: string;
+}
+
+export interface PredictionItem {
+  item_id: number;
+  item_name: string;
+  unit: string;
+  shelf_life_days: number;
+  approved_days: number;
+  model: "xgb_pooled" | "ma7" | "none";
+  predicted_consumption: number | null;
+  predicted_waste: number | null;
+  prep_less_qty: number | null;
+  prep_less_text: string | null;
+  message: string | null;
+}
+
+export interface PredictionsResponse {
+  restaurant_id: number;
+  target_date: string;
+  has_pending_today: boolean;
+  weather: {
+    temp_max: number | null;
+    precipitation: number | null;
+    heavy_rain: boolean;
+  };
+  holiday: {
+    is_holiday: boolean;
+    name: string | null;
+    type: string;
+    verified: boolean;
+    days_to_next_holiday: number | null;
+  };
+  predictions: PredictionItem[];
+}
+
+export interface OrderLine {
+  item_id: number;
+  item_name: string;
+  unit: string;
+  order_qty: number;
+  cover_days: number;
+  need: number;
+  safety: number;
+  usable_stock: number;
+  reason: string;
+  reasons: string[];
+  cost_per_unit?: number;
+  order_value?: number;
+}
+
+export interface OrdersResponse {
+  restaurant_id: number;
+  for_date: string;
+  has_pending_today: boolean;
+  total_order_value?: number;
+  orders: OrderLine[];
+}
+
+export interface InsightsResponse {
+  restaurant_id: number;
+  for_date: string;
+  label: string;
+  source: "gemini" | "template";
+  text: string;
+  bullets: string[];
+}
+
+export interface ReportSummaryResponse {
+  restaurant_id: number;
+  from: string;
+  to: string;
+  pending_approvals_count: number;
+  totals: {
+    consumption_qty: number;
+    waste_qty: number;
+    food_cost?: number;
+    waste_cost?: number;
+  };
+  by_item: Array<{
+    item_id: number;
+    item_name: string;
+    unit: string;
+    consumption_qty: number;
+    waste_qty: number;
+    food_cost?: number;
+    waste_cost?: number;
+  }>;
+  daily_trend: Array<{
+    date: string;
+    consumption_qty: number;
+    waste_qty: number;
+    food_cost?: number;
+    waste_cost?: number;
+  }>;
+}
+
+export interface AuditLogItem {
+  id: number;
+  user_id: number | null;
+  restaurant_id: number | null;
+  action: string;
+  entity: string;
+  entity_id: number | null;
+  detail: Record<string, unknown>;
+  at: string;
+}
+
+export interface EvaluationResponse {
+  disclaimer: string;
+  tables: {
+    forecast_metrics: Array<Record<string, string | number>>;
+    waste_metrics: Array<Record<string, string | number>>;
+    cold_start: Array<Record<string, string | number>>;
+    order_simulation: Array<Record<string, string | number>>;
+  };
+  charts: Array<{ name: string; title: string; url: string }>;
+  results_markdown: string;
+}

@@ -1,0 +1,101 @@
+"""B5 tests: Gemini advice, template fallback, caching, cost exclusion, and cloud config."""
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from backend.config import _normalize_database_url
+from backend.llm.gemini import ADVICE_LABEL, build_advice_payload, generate_advice
+from tests.conftest import auth_header
+
+
+def test_build_advice_payload_strips_all_cost_fields():
+    ctx = build_advice_payload(
+        "2026-11-17",
+        {
+            "predictions": [
+                {
+                    "item_name": "Chicken",
+                    "unit": "kg",
+                    "model": "ma7",
+                    "predicted_consumption": 35.0,
+                    "predicted_waste": 1.5,
+                    "prep_less_qty": 1.5,
+                    "cost_per_unit": 240.0,
+                }
+            ],
+            "weather": {"temp_max": 30.0, "precipitation": 0.0, "heavy_rain": False},
+            "holiday": {"is_holiday": False, "days_to_next_holiday": 5},
+        },
+        {
+            "total_order_value": 9999.0,
+            "orders": [
+                {
+                    "item_name": "Chicken",
+                    "unit": "kg",
+                    "order_qty": 36.5,
+                    "cover_days": 1,
+                    "reason": "Covers 1 day",
+                    "cost_per_unit": 240.0,
+                    "order_value": 8760.0,
+                }
+            ],
+        },
+    )
+    serialized = str(ctx)
+    assert "cost_per_unit" not in serialized
+    assert "order_value" not in serialized
+    assert "total_order_value" not in serialized
+
+
+def test_insights_endpoint_template_fallback_and_db_caching(client, world, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    r1 = world["restaurants"]["r1"]
+    mgr_h = auth_header(world["tokens"]["mgr1"])
+
+    resp1 = client.get(f"/api/restaurants/{r1}/insights?date={world['today']}", headers=mgr_h)
+    assert resp1.status_code == 200
+    body1 = resp1.get_json()
+    assert body1["source"] == "template"
+    assert body1["label"] == ADVICE_LABEL
+    assert len(body1["bullets"]) == 4
+
+    # Second call reads from insights cache even if generate_advice were unavailable
+    with patch("backend.routes.insights.generate_advice") as mock_gen:
+        resp2 = client.get(f"/api/restaurants/{r1}/insights?date={world['today']}", headers=mgr_h)
+        assert resp2.status_code == 200
+        assert resp2.get_json()["text"] == body1["text"]
+        assert mock_gen.call_count == 0
+
+
+def test_gemini_client_used_when_key_present_and_falls_back_on_error():
+    ctx = {
+        "for_date": "2026-11-17",
+        "orders_to_place": [{"item_name": "Chicken", "unit": "kg", "order_qty": 30.0, "cover_days": 1}],
+        "rising_waste_items": [{"item_name": "Chicken", "unit": "kg", "predicted_waste": 1.5, "prep_less_qty": 1.5}],
+        "weather": {"temp_max": 31.0, "precipitation": 0.0, "heavy_rain": False},
+        "holiday": {"is_holiday": False, "days_to_next_holiday": 4},
+    }
+
+    fake_resp = SimpleNamespace(
+        text="- Order 30.0 kg Chicken.\n- Prep 1.5 kg less Chicken.\n- Mild dry weather (31.0 C).\n- Check cold storage before closing."
+    )
+    with patch("google.genai.Client") as mock_client:
+        mock_client.return_value.models.generate_content.return_value = fake_resp
+        out = generate_advice(ctx, api_key="fake-test-key")
+        assert out["source"] == "gemini"
+        assert len(out["bullets"]) == 4
+
+    with patch("google.genai.Client", side_effect=RuntimeError("API down")):
+        fallback = generate_advice(ctx, api_key="fake-test-key")
+        assert fallback["source"] == "template"
+        assert len(fallback["bullets"]) == 4
+
+
+def test_cloud_config_database_url_and_render_yaml():
+    assert _normalize_database_url("postgres://user:pw@host:5432/db").startswith("postgresql://")
+    render_path = Path(__file__).resolve().parent.parent / "render.yaml"
+    assert render_path.is_file()
+    content = render_path.read_text(encoding="utf-8")
+    assert "backend.app:create_app()" in content
+    assert "DATABASE_URL" in content

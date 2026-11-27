@@ -22,8 +22,8 @@ class Config:
     FLASK_ENV: str = os.getenv("FLASK_ENV", "development")
     PORT: int = int(os.getenv("PORT", "5000"))
 
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-key-change-me")
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "dev-jwt-secret-change-me")
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-key-smartstock-change-me-32b")
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "dev-jwt-secret-key-smartstock-change-me-32b")
     JWT_EXPIRES_HOURS: int = int(os.getenv("JWT_EXPIRES_HOURS", "24"))
 
     _default_db = f"sqlite:///{(BASE_DIR / 'smartstock.db').as_posix()}"

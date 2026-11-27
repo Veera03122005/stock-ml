@@ -1,0 +1,346 @@
+import { getDefaultApiBaseUrl, getPref, setPref } from "../lib/storage";
+import type {
+  AuditLogItem,
+  DailyEntry,
+  EvaluationResponse,
+  GeocodeCandidate,
+  InsightsResponse,
+  Item,
+  ItemMeta,
+  OrdersResponse,
+  PredictionsResponse,
+  ReportSummaryResponse,
+  Restaurant,
+  Role,
+  User,
+} from "../types";
+import {
+  MOCK_AUDIT,
+  MOCK_ENTRIES,
+  MOCK_EVALUATION,
+  MOCK_GEOCODE,
+  MOCK_INSIGHTS,
+  MOCK_ITEMS,
+  MOCK_ITEMS_META,
+  MOCK_ORDERS,
+  MOCK_PREDICTIONS,
+  MOCK_REPORT_SUMMARY,
+  MOCK_RESTAURANTS,
+  MOCK_TEAM,
+  MOCK_USERS_BY_ROLE,
+} from "./mocks";
+
+const KEY_BASE_URL = "smartstock_api_base_url";
+const KEY_TOKEN = "smartstock_jwt_token";
+const KEY_USE_MOCKS = "smartstock_use_mocks";
+const MOCKS_ENABLED = import.meta.env.VITE_ENABLE_MOCKS === "true";
+
+let memBaseUrl = getDefaultApiBaseUrl();
+let memToken: string | null = null;
+let memUseMocks = false;
+
+export async function initApiConfig(): Promise<{ baseUrl: string; token: string | null; useMocks: boolean }> {
+  const savedUrl = await getPref(KEY_BASE_URL);
+  const savedToken = await getPref(KEY_TOKEN);
+  const savedMock = await getPref(KEY_USE_MOCKS);
+  if (savedUrl) memBaseUrl = savedUrl;
+  if (savedToken) memToken = savedToken;
+  memUseMocks = MOCKS_ENABLED && savedMock === "true";
+  return { baseUrl: memBaseUrl, token: memToken, useMocks: memUseMocks };
+}
+
+export function getApiBaseUrl(): string {
+  return memBaseUrl;
+}
+
+export async function setApiBaseUrl(url: string): Promise<void> {
+  memBaseUrl = url.replace(/\/+$/, "");
+  await setPref(KEY_BASE_URL, memBaseUrl);
+}
+
+export function getToken(): string | null {
+  return memToken;
+}
+
+export async function setToken(token: string | null): Promise<void> {
+  memToken = token;
+  if (token) {
+    await setPref(KEY_TOKEN, token);
+  } else if (typeof localStorage !== "undefined") {
+    localStorage.removeItem(KEY_TOKEN);
+  }
+}
+
+export function isMockMode(): boolean {
+  return memUseMocks;
+}
+
+export async function setMockMode(enabled: boolean): Promise<void> {
+  memUseMocks = MOCKS_ENABLED && enabled;
+  await setPref(KEY_USE_MOCKS, memUseMocks ? "true" : "false");
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details: Record<string, unknown>;
+
+  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  if (memToken) {
+    headers.Authorization = `Bearer ${memToken}`;
+  }
+  const resp = await fetch(`${memBaseUrl}${path}`, { ...init, headers });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const err = data?.error || {};
+    throw new ApiError(resp.status, err.code || "HTTP_ERROR", err.message || `Request failed (${resp.status})`, err.details || {});
+  }
+  return data as T;
+}
+
+function mockRoleFromEmail(email: string): Role {
+  if (email.includes("manager")) return "manager";
+  if (email.includes("staff")) return "staff";
+  return "owner";
+}
+
+function stripCosts<T>(obj: T, role: Role): T {
+  if (role === "owner") return obj;
+  const forbidden = new Set(["cost_per_unit", "order_value", "total_order_value", "food_cost", "waste_cost", "total_cost"]);
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v)) {
+        if (!forbidden.has(k)) out[k] = walk(val);
+      }
+      return out;
+    }
+    return v;
+  };
+  return walk(obj) as T;
+}
+
+let mockRole: Role = "owner";
+
+export const api = {
+  async register(name: string, email: string, password: string): Promise<{ token: string; user: User; restaurants: Restaurant[] }> {
+    if (memUseMocks) {
+      mockRole = "owner";
+      return { token: "mock-owner-token", user: { id: 99, name, email, role: "owner", is_active: true }, restaurants: [] };
+    }
+    return request("/api/auth/register", { method: "POST", body: JSON.stringify({ name, email, password }) });
+  },
+
+  async login(email: string, password: string): Promise<{ token: string; user: User; restaurants: Restaurant[] }> {
+    if (memUseMocks) {
+      mockRole = mockRoleFromEmail(email);
+      const bundle = MOCK_USERS_BY_ROLE[mockRole];
+      return { token: `mock-${mockRole}-token`, user: bundle.user, restaurants: bundle.restaurants };
+    }
+    return request("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+  },
+
+  async getMe(): Promise<{ user: User; restaurants: Restaurant[] }> {
+    if (memUseMocks) {
+      return MOCK_USERS_BY_ROLE[mockRole];
+    }
+    return request("/api/me");
+  },
+
+  async updateMe(payload: { name?: string; current_password?: string; new_password?: string }): Promise<{ user: User }> {
+    if (memUseMocks) {
+      const cur = MOCK_USERS_BY_ROLE[mockRole].user;
+      return { user: { ...cur, name: payload.name || cur.name } };
+    }
+    return request("/api/me", { method: "PATCH", body: JSON.stringify(payload) });
+  },
+
+  async geocode(city: string): Promise<{ results: GeocodeCandidate[] }> {
+    if (memUseMocks) return { results: MOCK_GEOCODE };
+    return request(`/api/geocode?city=${encodeURIComponent(city)}`);
+  },
+
+  async listRestaurants(): Promise<{ restaurants: Restaurant[] }> {
+    if (memUseMocks) return { restaurants: MOCK_RESTAURANTS };
+    return request("/api/restaurants");
+  },
+
+  async createRestaurant(payload: Partial<Restaurant> & { name: string; city: string }): Promise<{ restaurant: Restaurant }> {
+    if (memUseMocks) {
+      return {
+        restaurant: {
+          id: Date.now(),
+          owner_id: 1,
+          name: payload.name,
+          city: payload.city,
+          country_code: payload.country_code || "IN",
+          lat: payload.lat ?? 17.38405,
+          lon: payload.lon ?? 78.45636,
+          timezone: payload.timezone || "Asia/Kolkata",
+        },
+      };
+    }
+    return request("/api/restaurants", { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async updateRestaurant(rid: number, payload: Partial<Restaurant>): Promise<{ restaurant: Restaurant }> {
+    if (memUseMocks) {
+      const base = MOCK_RESTAURANTS.find((r) => r.id === rid) || MOCK_RESTAURANTS[0];
+      return { restaurant: { ...base, ...payload } };
+    }
+    return request(`/api/restaurants/${rid}`, { method: "PUT", body: JSON.stringify(payload) });
+  },
+
+  async listItems(rid: number, includeInactive = false): Promise<{ items: Item[] }> {
+    if (memUseMocks) return stripCosts({ items: MOCK_ITEMS }, mockRole);
+    return request(`/api/restaurants/${rid}/items?include_inactive=${includeInactive}`);
+  },
+
+  async createItem(rid: number, payload: Omit<Item, "id" | "restaurant_id" | "is_active">): Promise<{ item: Item }> {
+    if (memUseMocks) {
+      return { item: { id: Date.now(), restaurant_id: rid, is_active: true, ...payload } };
+    }
+    return request(`/api/restaurants/${rid}/items`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async updateItem(rid: number, itemId: number, payload: Partial<Item>): Promise<{ item: Item }> {
+    if (memUseMocks) {
+      const base = MOCK_ITEMS.find((i) => i.id === itemId) || MOCK_ITEMS[0];
+      return { item: { ...base, ...payload } };
+    }
+    return request(`/api/restaurants/${rid}/items/${itemId}`, { method: "PUT", body: JSON.stringify(payload) });
+  },
+
+  async listUsers(rid: number): Promise<{ users: User[] }> {
+    if (memUseMocks) {
+      const filtered = mockRole === "manager" ? MOCK_TEAM.filter((u) => u.role === "staff") : MOCK_TEAM;
+      return { users: filtered };
+    }
+    return request(`/api/restaurants/${rid}/users`);
+  },
+
+  async createUser(rid: number, payload: { name: string; email: string; password: string; role: "manager" | "staff" }): Promise<{ user: User }> {
+    if (memUseMocks) {
+      return { user: { id: Date.now(), name: payload.name, email: payload.email, role: payload.role, restaurant_id: rid, is_active: true } };
+    }
+    return request(`/api/restaurants/${rid}/users`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async patchUser(uid: number, payload: { is_active?: boolean; password?: string }): Promise<{ user: User }> {
+    if (memUseMocks) {
+      const base = MOCK_TEAM.find((u) => u.id === uid) || MOCK_TEAM[0];
+      return { user: { ...base, is_active: payload.is_active ?? base.is_active } };
+    }
+    return request(`/api/users/${uid}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+
+  async listEntries(rid: number, params: { date?: string; from?: string; to?: string; item?: number } = {}): Promise<{ entries: DailyEntry[]; items_meta: ItemMeta[] }> {
+    if (memUseMocks) {
+      return { entries: MOCK_ENTRIES, items_meta: params.date ? MOCK_ITEMS_META : [] };
+    }
+    const qs = new URLSearchParams();
+    if (params.date) qs.set("date", params.date);
+    if (params.from) qs.set("from", params.from);
+    if (params.to) qs.set("to", params.to);
+    if (params.item) qs.set("item", String(params.item));
+    const q = qs.toString();
+    return request(`/api/restaurants/${rid}/entries${q ? `?${q}` : ""}`);
+  },
+
+  async saveEntries(
+    rid: number,
+    entryDate: string,
+    entries: Array<{ item_id: number; opening: number; delivered: number; closing: number; wasted: number }>
+  ): Promise<{ entries: DailyEntry[]; warnings: Array<{ item_id: number; code: string; message: string }> }> {
+    if (memUseMocks) {
+      const saved: DailyEntry[] = entries.map((e, idx) => ({
+        id: 2000 + idx,
+        restaurant_id: rid,
+        item_id: e.item_id,
+        item_name: MOCK_ITEMS_META.find((m) => m.item_id === e.item_id)?.name || `Item ${e.item_id}`,
+        unit: MOCK_ITEMS_META.find((m) => m.item_id === e.item_id)?.unit || "kg",
+        entry_date: entryDate,
+        opening: e.opening,
+        delivered: e.delivered,
+        closing: e.closing,
+        wasted: e.wasted,
+        consumption: Number((e.opening + e.delivered - e.closing - e.wasted).toFixed(2)),
+        status: "submitted",
+        entered_by: MOCK_USERS_BY_ROLE[mockRole].user.id,
+        entered_by_role: mockRole,
+      }));
+      return { entries: saved, warnings: [] };
+    }
+    return request(`/api/restaurants/${rid}/entries`, {
+      method: "POST",
+      body: JSON.stringify({ entry_date: entryDate, entries }),
+    });
+  },
+
+  async updateEntry(eid: number, payload: { opening?: number; delivered?: number; closing?: number; wasted?: number; reason?: string }): Promise<{ entry: DailyEntry; warnings: Array<{ item_id: number; code: string; message: string }> }> {
+    if (memUseMocks) {
+      const base = MOCK_ENTRIES.find((e) => e.id === eid) || MOCK_ENTRIES[0];
+      const opening = payload.opening ?? base.opening;
+      const delivered = payload.delivered ?? base.delivered;
+      const closing = payload.closing ?? base.closing;
+      const wasted = payload.wasted ?? base.wasted;
+      return {
+        entry: { ...base, opening, delivered, closing, wasted, consumption: Number((opening + delivered - closing - wasted).toFixed(2)) },
+        warnings: [],
+      };
+    }
+    return request(`/api/entries/${eid}`, { method: "PUT", body: JSON.stringify(payload) });
+  },
+
+  async approveEntries(rid: number, payload: { date?: string; entry_ids?: number[] }): Promise<{ approved_count: number; entry_ids: number[] }> {
+    if (memUseMocks) return { approved_count: payload.entry_ids?.length || 2, entry_ids: payload.entry_ids || [1601, 1602] };
+    return request(`/api/restaurants/${rid}/entries/approve`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async getPredictions(rid: number, date?: string): Promise<PredictionsResponse> {
+    if (memUseMocks) return MOCK_PREDICTIONS;
+    return request(`/api/restaurants/${rid}/predictions${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+  },
+
+  async getOrders(rid: number, date?: string): Promise<OrdersResponse> {
+    if (memUseMocks) return stripCosts(MOCK_ORDERS, mockRole);
+    return request(`/api/restaurants/${rid}/orders${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+  },
+
+  async getInsights(rid: number, date?: string): Promise<InsightsResponse> {
+    if (memUseMocks) return MOCK_INSIGHTS;
+    return request(`/api/restaurants/${rid}/insights${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+  },
+
+  async getReportSummary(rid: number, from?: string, to?: string): Promise<ReportSummaryResponse> {
+    if (memUseMocks) return stripCosts(MOCK_REPORT_SUMMARY, mockRole);
+    const qs = new URLSearchParams();
+    if (from) qs.set("from", from);
+    if (to) qs.set("to", to);
+    const q = qs.toString();
+    return request(`/api/restaurants/${rid}/reports/summary${q ? `?${q}` : ""}`);
+  },
+
+  async getAudit(rid: number): Promise<{ logs: AuditLogItem[] }> {
+    if (memUseMocks) return { logs: MOCK_AUDIT };
+    return request(`/api/restaurants/${rid}/audit`);
+  },
+
+  async getEvaluation(): Promise<EvaluationResponse> {
+    if (memUseMocks) return MOCK_EVALUATION;
+    return request("/api/evaluation");
+  },
+};

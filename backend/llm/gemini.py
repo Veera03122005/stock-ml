@@ -1,0 +1,184 @@
+"""Gemini manager advice generator with strict no-cost JSON input and template fallback."""
+
+import json
+import os
+from typing import Any
+
+from backend.config import Config
+
+SYSTEM_PROMPT = (
+    "You advise a restaurant manager. Use only numbers in the JSON. "
+    "Don't compute or predict anything new. "
+    "4 short bullets: what to order, what to prep less, why (weather or holiday), one waste tip."
+)
+
+ADVICE_LABEL = "AI advice (Gemini) — based on SmartStock's predictions"
+
+
+def _strip_costs_recursive(obj: Any) -> Any:
+    forbidden = {
+        "cost_per_unit",
+        "order_value",
+        "total_order_value",
+        "food_cost",
+        "waste_cost",
+        "total_cost",
+    }
+    if isinstance(obj, dict):
+        return {k: _strip_costs_recursive(v) for k, v in obj.items() if k not in forbidden}
+    if isinstance(obj, list):
+        return [_strip_costs_recursive(x) for x in obj]
+    return obj
+
+
+def build_advice_payload(
+    for_date: str,
+    predictions_data: dict,
+    orders_data: dict,
+) -> dict:
+    """Build sanitized, cost-free context JSON for Gemini/template advice."""
+    preds = predictions_data.get("predictions") or []
+    orders = orders_data.get("orders") or []
+
+    order_lines = [
+        {
+            "item_name": o["item_name"],
+            "unit": o["unit"],
+            "order_qty": o["order_qty"],
+            "cover_days": o["cover_days"],
+            "reason": o.get("reason", ""),
+        }
+        for o in orders
+        if (o.get("order_qty") or 0) > 0
+    ]
+
+    prep_less = [
+        {
+            "item_name": p["item_name"],
+            "unit": p["unit"],
+            "predicted_consumption": p["predicted_consumption"],
+            "predicted_waste": p["predicted_waste"],
+            "prep_less_qty": p["prep_less_qty"],
+        }
+        for p in preds
+        if p.get("predicted_waste") is not None and (p.get("prep_less_qty") or 0) > 0
+    ]
+
+    rising_waste = sorted(
+        prep_less,
+        key=lambda x: float(x.get("predicted_waste") or 0.0),
+        reverse=True,
+    )[:3]
+
+    payload = {
+        "for_date": for_date,
+        "orders_to_place": order_lines,
+        "predictions": [
+            {
+                "item_name": p["item_name"],
+                "unit": p["unit"],
+                "model": p["model"],
+                "predicted_consumption": p["predicted_consumption"],
+                "predicted_waste": p["predicted_waste"],
+                "prep_less_qty": p["prep_less_qty"],
+            }
+            for p in preds
+        ],
+        "rising_waste_items": rising_waste,
+        "weather": predictions_data.get("weather") or {},
+        "holiday": predictions_data.get("holiday") or {},
+    }
+    return _strip_costs_recursive(payload)
+
+
+def _template_bullets(context: dict) -> list[str]:
+    orders = context.get("orders_to_place") or []
+    rising = context.get("rising_waste_items") or []
+    weather = context.get("weather") or {}
+    holiday = context.get("holiday") or {}
+
+    if orders:
+        top_orders = ", ".join(
+            f"{o['order_qty']} {o['unit']} {o['item_name']}" for o in orders[:3]
+        )
+        b1 = f"Order {top_orders} to cover upcoming delivery gaps."
+    else:
+        b1 = "No immediate orders needed based on current forecasts and usable stock."
+
+    if rising:
+        top_w = rising[0]
+        b2 = (
+            f"Prep about {top_w['prep_less_qty']} {top_w['unit']} less {top_w['item_name']} "
+            f"(predicted waste {top_w['predicted_waste']} {top_w['unit']})."
+        )
+    else:
+        b2 = "Not enough history yet for waste-reduction prep adjustments."
+
+    reasons = []
+    if holiday.get("is_holiday") and holiday.get("name"):
+        reasons.append(f"Holiday impact: {holiday['name']} ({holiday.get('type', 'general')})")
+    elif holiday.get("days_to_next_holiday") is not None:
+        reasons.append(f"Next holiday in {holiday['days_to_next_holiday']} days")
+    if weather.get("temp_max") is not None:
+        rain_note = "heavy rain expected" if weather.get("heavy_rain") else f"precip {weather.get('precipitation', 0)} mm"
+        reasons.append(f"Weather forecast: {weather['temp_max']} C max, {rain_note}")
+    b3 = ". ".join(reasons) + "." if reasons else "No active weather or holiday demand shifts detected for this date."
+
+    if rising:
+        names = ", ".join(r["item_name"] for r in rising[:2])
+        b4 = f"Batch-prep {names} closer to service hours and review closing counts before next order."
+    else:
+        b4 = "Keep logging daily closing and waste quantities consistently to unlock ML forecasts."
+
+    return [b1, b2, b3, b4]
+
+
+def _parse_bullets(raw_text: str) -> list[str]:
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    bullets = []
+    for ln in lines:
+        cleaned = ln.lstrip("-*•0123456789. ").strip()
+        if cleaned:
+            bullets.append(cleaned)
+    return bullets[:4]
+
+
+def generate_advice(context: dict, api_key: str | None = None) -> dict:
+    """Generate 4 concise manager bullets via Gemini, falling back to deterministic template."""
+    safe_context = _strip_costs_recursive(context)
+    key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", Config.GEMINI_API_KEY)).strip()
+
+    if key:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=key)
+            resp = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=json.dumps(safe_context),
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.2,
+                ),
+            )
+            raw_text = (getattr(resp, "text", None) or "").strip()
+            bullets = _parse_bullets(raw_text)
+            if bullets:
+                formatted_text = "\n".join(f"- {b}" for b in bullets)
+                return {
+                    "source": "gemini",
+                    "text": formatted_text,
+                    "bullets": bullets,
+                    "label": ADVICE_LABEL,
+                }
+        except Exception:
+            pass
+
+    bullets = _template_bullets(safe_context)
+    return {
+        "source": "template",
+        "text": "\n".join(f"- {b}" for b in bullets),
+        "bullets": bullets,
+        "label": ADVICE_LABEL,
+    }
