@@ -1,0 +1,19 @@
+policy,item,test_days,total_demand,total_served,fill_rate,stockout_days,total_waste_qty
+smartstock_order_rule,Chicken,40,1441.5,1441.5,1.0,0,207.42
+smartstock_order_rule,Mutton,40,600.79,600.79,1.0,0,96.27
+smartstock_order_rule,Fish,40,490.5,490.5,1.0,0,70.9
+smartstock_order_rule,Eggs,40,6541.57,6541.57,1.0,0,261.66
+smartstock_order_rule,Rice,40,1290.14,1281.74,0.9935,1,50.0
+smartstock_order_rule,Cooking oil,40,418.43,418.43,1.0,0,16.74
+smartstock_order_rule,Onion,40,737.5,737.5,1.0,0,29.5
+smartstock_order_rule,Tomato,40,642.86,642.86,1.0,0,25.71
+smartstock_order_rule,ALL,40,12163.29,12154.89,0.9993,1,758.2
+last_week_avg_baseline,Chicken,40,1441.5,1434.71,0.9953,9,74.29
+last_week_avg_baseline,Mutton,40,600.79,599.28,0.9975,4,38.05
+last_week_avg_baseline,Fish,40,490.5,490.5,1.0,0,29.5
+last_week_avg_baseline,Eggs,40,6541.57,6276.7,0.9595,7,210.1
+last_week_avg_baseline,Rice,40,1290.14,1231.4,0.9545,3,47.34
+last_week_avg_baseline,Cooking oil,40,418.43,415.79,0.9937,1,16.33
+last_week_avg_baseline,Onion,40,737.5,713.66,0.9677,4,25.52
+last_week_avg_baseline,Tomato,40,642.86,613.13,0.9538,9,19.37
+last_week_avg_baseline,ALL,40,12163.29,11775.16,0.9681,37,460.51

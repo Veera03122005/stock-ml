@@ -1,0 +1,159 @@
+"""300 dpi paper charts generated via matplotlib (Agg backend)."""
+
+from pathlib import Path
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+DPI = 300
+
+
+def _style():
+    plt.rcParams.update(
+        {
+            "font.size": 9,
+            "axes.titlesize": 11,
+            "axes.labelsize": 9,
+            "axes.grid": True,
+            "grid.alpha": 0.25,
+            "figure.dpi": DPI,
+        }
+    )
+
+
+def plot_actual_vs_predicted_chicken(test_preds_df: pd.DataFrame, out_dir: Path) -> Path:
+    _style()
+    sub = test_preds_df[test_preds_df["item_name"] == "Chicken"].sort_values("entry_date")
+    fig, ax = plt.subplots(figsize=(8.5, 4.0))
+    dates = pd.to_datetime(sub["entry_date"])
+    ax.plot(dates, sub["actual_consumption"], label="Actual", color="#0f172a", linewidth=2.0)
+    ax.plot(dates, sub["xgb_pooled"], label="Pooled XGBoost", color="#059669", linewidth=1.8)
+    ax.plot(dates, sub["ma7"], label="7-day Moving Avg", color="#0284c7", linestyle="--", linewidth=1.4)
+    ax.set_title("Chicken Daily Consumption: Actual vs Predicted (40-Day Test Window)")
+    ax.set_xlabel("Date")
+    ax.set_ylabel("Consumption (kg)")
+    ax.legend(frameon=False)
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    out_path = out_dir / "actual_vs_predicted_chicken.png"
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+    return out_path
+
+
+def plot_wape_by_model(forecast_df: pd.DataFrame, out_dir: Path) -> Path:
+    _style()
+    items_only = forecast_df[forecast_df["item"] != "ALL"]
+    pivot = items_only.pivot(index="item", columns="model", values="wape")
+    order = [c for c in ["naive", "seasonal_naive", "ma7", "xgb_pooled"] if c in pivot.columns]
+    pivot = pivot[order]
+
+    fig, ax = plt.subplots(figsize=(9.0, 4.3))
+    x = np.arange(len(pivot.index))
+    width = 0.2
+    colors = {"naive": "#94a3b8", "seasonal_naive": "#64748b", "ma7": "#0284c7", "xgb_pooled": "#059669"}
+    for idx, col in enumerate(order):
+        ax.bar(x + (idx - 1.5) * width, pivot[col].to_numpy() * 100.0, width, label=col, color=colors.get(col))
+
+    ax.set_xticks(x)
+    ax.set_xticklabels(pivot.index, rotation=20, ha="right")
+    ax.set_ylabel("WAPE (%)")
+    ax.set_title("Consumption Forecast WAPE by Model Across Items (Lower is Better)")
+    ax.legend(frameon=False, ncol=4)
+    fig.tight_layout()
+    out_path = out_dir / "wape_by_model.png"
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+    return out_path
+
+
+def plot_cold_start_curve(cold_df: pd.DataFrame, out_dir: Path) -> Path:
+    _style()
+    fig, ax = plt.subplots(figsize=(7.0, 4.0))
+    for model_name, color, marker in [("ma7", "#0284c7", "s"), ("xgb_pooled", "#059669", "o")]:
+        sub = cold_df[cold_df["model"] == model_name].sort_values("history_days")
+        ax.plot(
+            sub["history_days"],
+            sub["wape"] * 100.0,
+            marker=marker,
+            linewidth=2.0,
+            label=model_name,
+            color=color,
+        )
+    ax.set_xticks([14, 30, 60])
+    ax.set_xlabel("Available Restaurant History (days)")
+    ax.set_ylabel("Overall WAPE (%)")
+    ax.set_title("Cold-Start Curve: Pooled XGBoost Transfer vs 7-Day Moving Average")
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    out_path = out_dir / "cold_start_curve.png"
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+    return out_path
+
+
+def plot_waste_predicted_vs_actual(waste_preds_df: pd.DataFrame, out_dir: Path) -> Path:
+    _style()
+    sub = waste_preds_df[waste_preds_df["item_name"] == "Chicken"].sort_values("entry_date")
+    fig, ax = plt.subplots(figsize=(8.5, 4.0))
+    dates = pd.to_datetime(sub["entry_date"])
+    ax.plot(dates, sub["actual_waste"], label="Actual Waste", color="#b45309", linewidth=2.0)
+    ax.plot(dates, sub["xgb_pooled"], label="Predicted Waste (xgb_pooled)", color="#059669", linewidth=1.8)
+    ax.plot(dates, sub["ma7"], label="7-day Mean Waste", color="#64748b", linestyle="--", linewidth=1.3)
+    ax.set_title("Chicken Daily Waste: Predicted vs Actual (40-Day Test Window)")
+    ax.set_xlabel("Date")
+    ax.set_ylabel("Waste (kg)")
+    ax.legend(frameon=False)
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    out_path = out_dir / "waste_predicted_vs_actual.png"
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+    return out_path
+
+
+def plot_waste_vs_stockouts_by_policy(order_sim_df: pd.DataFrame, out_dir: Path) -> Path:
+    _style()
+    agg = order_sim_df[order_sim_df["item"] == "ALL"].copy()
+    policies = agg["policy"].tolist()
+
+    fig, axes = plt.subplots(1, 2, figsize=(8.5, 3.8))
+    colors = ["#059669", "#64748b"]
+
+    axes[0].bar(policies, agg["total_waste_qty"], color=colors[: len(policies)], width=0.5)
+    axes[0].set_title("Total Waste Qty (40-Day Test)")
+    axes[0].set_ylabel("Total Waste Units")
+    axes[0].tick_params(axis="x", rotation=12)
+
+    axes[1].bar(policies, agg["stockout_days"], color=colors[: len(policies)], width=0.5)
+    axes[1].set_title("Total Stockout Item-Days (40-Day Test)")
+    axes[1].set_ylabel("Stockout Item-Days")
+    axes[1].tick_params(axis="x", rotation=12)
+
+    fig.suptitle("Order Policy Simulation: SmartStock vs Last Week's Average", y=1.02)
+    fig.tight_layout()
+    out_path = out_dir / "waste_vs_stockouts_by_policy.png"
+    fig.savefig(out_path, dpi=DPI, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_feature_importance(cons_model, feature_names: list[str], out_dir: Path) -> Path:
+    _style()
+    importances = np.asarray(cons_model.feature_importances_, dtype=float)
+    order = np.argsort(importances)
+    sorted_names = [feature_names[i] for i in order]
+    sorted_vals = importances[order]
+
+    fig, ax = plt.subplots(figsize=(7.5, 4.5))
+    ax.barh(sorted_names, sorted_vals, color="#059669")
+    ax.set_xlabel("XGBoost Gain/Split Importance")
+    ax.set_title("Pooled Consumption Model Feature Importance")
+    fig.tight_layout()
+    out_path = out_dir / "feature_importance.png"
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+    return out_path
