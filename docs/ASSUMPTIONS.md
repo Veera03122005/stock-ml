@@ -1,0 +1,13 @@
+# SmartStock AI — Assumptions Log
+
+Recorded per `PLAN.md` Section 0 Rule 7.
+
+## Phase 1 (Scaffold & Frozen API Contract)
+1. **Python & SQLAlchemy compatibility:** Using SQLAlchemy 2.x `DeclarativeBase` with pure `SessionLocal` (instead of Flask-SQLAlchemy-bound models) so both Flask routes (Agent B) and standalone ML/seed scripts (`python -m backend.seed.demo`, `backend.ml.train`, `backend.ml.evaluate`) share the exact same ORM models without requiring a Flask application context.
+2. **Database URL normalization:** `backend/config.py` rewrites `postgres://` prefixes to `postgresql://` so Render/Supabase/Neon `DATABASE_URL` values work out of the box with SQLAlchemy 2.x + `psycopg2-binary`.
+3. **Profile password change endpoint (`PATCH /api/me`):** Added `PATCH /api/me` to `docs/API_CONTRACT.md` to support Section 8's "Everyone: Profile/password change" screen cleanly.
+4. **Geocoding disambiguation (`GET /api/geocode`):** Added `GET /api/geocode` to `docs/API_CONTRACT.md` so the Owner UI city-search picker (Section 4.4 & Section 8) can display candidate locations before calling `POST /api/restaurants`, while `POST /api/restaurants` still supports passing `{name, city}` directly for automated clients.
+5. **Staff access to item metadata on Daily Entry:** `GET /api/restaurants/{rid}/items` strictly enforces Section 7 (`Owner, Manager (no cost)`), while `GET /api/restaurants/{rid}/entries?date=...` includes `items_meta` (without `cost_per_unit`) so Staff can render the shared Daily Entry cards and pre-fill yesterday's closing weight.
+6. **Makefile on Windows:** GNU `make` is not installed by default on Windows. The `Makefile` uses portable `$(PYTHON)` one-liners so it runs identically in Linux/macOS/CI/Git-Bash and with Windows `make` ports; on PowerShell without `make`, the exact underlying commands in `Makefile` can be invoked directly or via `make` if installed.
+7. **Evaluation chart serving:** Added `GET /api/evaluation/charts/<filename>` (Owner-only) to serve PNG charts stored in `results/charts/` referenced by `GET /api/evaluation`.
+8. **Current calendar vs demo dates:** `PLAN.md` Section 5 fixes the synthetic demo window at `2026-05-01` → `2026-11-16` (200 days). Since today's date (`2026-11-27`) is after `2026-11-16`, archive weather covers those 200 days cleanly.

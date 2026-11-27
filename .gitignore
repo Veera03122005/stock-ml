@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Environment & local DB
+.env
+*.db
+*.sqlite
+*.sqlite3
+
+# Caches & generated artifacts
+data/external/
+.pytest_cache/
+
+# Frontend & Mobile build outputs
+frontend/node_modules/
+frontend/dist/
+mobile/node_modules/
+mobile/android/app/build/
+mobile/android/.gradle/

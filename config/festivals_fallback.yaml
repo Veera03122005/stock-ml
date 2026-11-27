@@ -1,0 +1,4 @@
+# Fallback holiday/festival calendar used when Nager.Date returns no records for a country/year.
+# Every entry used from this file MUST be flagged with verified: false.
+# Format: country_code -> list of {date: YYYY-MM-DD, name: str, type: meat_peak|bakrid|meat_dip|general, verified: false}
+IN: []
