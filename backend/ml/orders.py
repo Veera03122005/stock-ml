@@ -26,14 +26,15 @@ def calculate_order_line(
     delivery_gap_days: int,
     cost_per_unit: float,
     forecast_consumptions: list[float],
-    predicted_wastes: list[float],
+    predicted_wastes: list[float] | None = None,
     sigma_forecast: float,
     latest_closing: float,
     expired_stock: float = 0.0,
     model: str = "xgb_pooled",
     context_tags: list[str] | None = None,
+    z_override: float | None = None,
 ) -> dict:
-    """Calculate one item's order suggestion per PLAN.md Section 4.3."""
+    """Calculate one item's order suggestion (consumption need + safety buffer - usable stock)."""
     cover_days = max(1, int(delivery_gap_days))
 
     if model == "none" or not forecast_consumptions:
@@ -54,15 +55,12 @@ def calculate_order_line(
         }
 
     cons_horizon = [float(x) for x in forecast_consumptions[:cover_days]]
-    waste_horizon = [float(x) for x in predicted_wastes[:cover_days]]
     if len(cons_horizon) < cover_days and cons_horizon:
         cons_horizon.extend([cons_horizon[-1]] * (cover_days - len(cons_horizon)))
-    if len(waste_horizon) < cover_days:
-        fill_w = waste_horizon[-1] if waste_horizon else 0.0
-        waste_horizon.extend([fill_w] * (cover_days - len(waste_horizon)))
 
-    need = round(sum(cons_horizon) + sum(waste_horizon), 2)
-    z = 0.84 if int(shelf_life_days) <= 2 else 1.28
+    # Predicted waste informs prep reduction, NOT order quantities.
+    need = round(sum(cons_horizon), 2)
+    z = float(z_override) if z_override is not None else (0.84 if int(shelf_life_days) <= 2 else 1.28)
     safety = round(z * float(sigma_forecast) * math.sqrt(cover_days), 2)
 
     if int(shelf_life_days) <= 1:

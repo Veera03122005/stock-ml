@@ -1,0 +1,41 @@
+item,unit,model,n,mae,rmse,wape
+Chicken,kg,naive,40,2.7,3.8161,0.0738
+Chicken,kg,seasonal_naive,40,2.2125,2.9358,0.0605
+Chicken,kg,ma7,40,2.2054,2.9,0.0603
+Chicken,kg,xgb_pooled,40,1.8466,2.3333,0.0505
+Mutton,kg,naive,40,0.9,1.2042,0.058
+Mutton,kg,seasonal_naive,40,0.8125,1.0216,0.0523
+Mutton,kg,ma7,40,0.7536,0.8893,0.0485
+Mutton,kg,xgb_pooled,40,0.6975,0.8463,0.0449
+Fish,kg,naive,38,0.7105,0.9733,0.0589
+Fish,kg,seasonal_naive,38,0.7105,0.9389,0.0589
+Fish,kg,ma7,38,0.6767,0.8035,0.0561
+Fish,kg,xgb_pooled,38,0.5014,0.6463,0.0416
+Eggs,pcs,naive,40,23.525,31.1933,0.1478
+Eggs,pcs,seasonal_naive,40,15.225,19.7415,0.0956
+Eggs,pcs,ma7,40,19.8,24.75,0.1244
+Eggs,pcs,xgb_pooled,40,10.854,13.7859,0.0682
+Rice,kg,naive,40,5.0,6.7324,0.1538
+Rice,kg,seasonal_naive,40,2.7,3.1839,0.0831
+Rice,kg,ma7,40,4.1964,5.3199,0.1291
+Rice,kg,xgb_pooled,40,1.7829,2.2516,0.0549
+Cooking oil,L,naive,38,1.7632,2.2064,0.1667
+Cooking oil,L,seasonal_naive,38,1.1053,1.3765,0.1045
+Cooking oil,L,ma7,38,1.4286,1.818,0.135
+Cooking oil,L,xgb_pooled,38,0.7338,0.9539,0.0694
+Onion,kg,naive,38,2.6842,3.5262,0.1436
+Onion,kg,seasonal_naive,38,1.2105,1.469,0.0647
+Onion,kg,ma7,38,2.2331,2.7324,0.1194
+Onion,kg,xgb_pooled,38,0.896,1.12,0.0479
+Tomato,kg,naive,37,1.9189,2.4049,0.1205
+Tomato,kg,seasonal_naive,37,1.5,1.9881,0.0942
+Tomato,kg,ma7,37,1.6911,2.1199,0.1062
+Tomato,kg,xgb_pooled,37,0.8399,1.1039,0.0528
+MACRO_AVG,mixed,naive,311,,,0.1154
+INR_WEIGHTED,INR,naive,311,,,0.0814
+MACRO_AVG,mixed,seasonal_naive,311,,,0.0767
+INR_WEIGHTED,INR,seasonal_naive,311,,,0.063
+MACRO_AVG,mixed,ma7,311,,,0.0974
+INR_WEIGHTED,INR,ma7,311,,,0.0686
+MACRO_AVG,mixed,xgb_pooled,311,,,0.0538
+INR_WEIGHTED,INR,xgb_pooled,311,,,0.049

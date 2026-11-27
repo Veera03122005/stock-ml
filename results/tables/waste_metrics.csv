@@ -1,28 +1,31 @@
-item,model,n,mae,rmse,wape
-Chicken,naive_yesterday,40,2.525,4.1548,1.1285
-Chicken,ma7,40,2.3214,2.9711,1.0375
-Chicken,xgb_pooled,40,1.7557,2.5169,0.7847
-Mutton,naive_yesterday,36,0.6667,1.1365,0.7164
-Mutton,ma7,36,0.627,0.858,0.6738
-Mutton,xgb_pooled,36,0.6662,0.9262,0.7159
-Fish,naive_yesterday,40,0.7,1.0724,0.9825
-Fish,ma7,40,0.7018,0.9311,0.985
-Fish,xgb_pooled,40,0.6173,0.8111,0.8664
-Eggs,naive_yesterday,39,4.2051,9.078,0.5857
-Eggs,ma7,39,3.3004,6.8892,0.4597
-Eggs,xgb_pooled,39,3.1304,6.4633,0.436
-Rice,naive_yesterday,39,0.4359,0.6097,0.3269
-Rice,ma7,39,0.3938,0.4816,0.2953
-Rice,xgb_pooled,39,0.3422,0.4242,0.2567
-Cooking oil,naive_yesterday,39,0.4615,0.7511,1.125
-Cooking oil,ma7,39,0.5128,0.6763,1.25
-Cooking oil,xgb_pooled,39,0.4697,0.5845,1.145
-Onion,naive_yesterday,40,0.6875,1.3852,0.7143
-Onion,ma7,40,0.5554,1.0751,0.577
-Onion,xgb_pooled,40,0.4448,0.9791,0.4621
-Tomato,naive_yesterday,39,0.1667,0.2887,0.2653
-Tomato,ma7,39,0.1923,0.2313,0.3061
-Tomato,xgb_pooled,39,0.2415,0.2574,0.3844
-ALL,naive_yesterday,312,1.2372,3.631,0.6862
-ALL,ma7,312,1.081,2.7389,0.5996
-ALL,xgb_pooled,312,0.9611,2.5325,0.5331
+item,unit,model,n,mae,rmse,wape
+Chicken,kg,naive_yesterday,40,2.525,4.1548,1.1285
+Chicken,kg,ma7,40,2.3214,2.9711,1.0375
+Chicken,kg,xgb_pooled,40,1.7557,2.5169,0.7847
+Mutton,kg,naive_yesterday,36,0.6667,1.1365,0.7164
+Mutton,kg,ma7,36,0.627,0.858,0.6738
+Mutton,kg,xgb_pooled,36,0.6662,0.9262,0.7159
+Fish,kg,naive_yesterday,40,0.7,1.0724,0.9825
+Fish,kg,ma7,40,0.7018,0.9311,0.985
+Fish,kg,xgb_pooled,40,0.6173,0.8111,0.8664
+Eggs,pcs,naive_yesterday,39,4.2051,9.078,0.5857
+Eggs,pcs,ma7,39,3.3004,6.8892,0.4597
+Eggs,pcs,xgb_pooled,39,3.1304,6.4633,0.436
+Rice,kg,naive_yesterday,39,0.4359,0.6097,0.3269
+Rice,kg,ma7,39,0.3938,0.4816,0.2953
+Rice,kg,xgb_pooled,39,0.3422,0.4242,0.2567
+Cooking oil,L,naive_yesterday,39,0.4615,0.7511,1.125
+Cooking oil,L,ma7,39,0.5128,0.6763,1.25
+Cooking oil,L,xgb_pooled,39,0.4697,0.5845,1.145
+Onion,kg,naive_yesterday,40,0.6875,1.3852,0.7143
+Onion,kg,ma7,40,0.5554,1.0751,0.577
+Onion,kg,xgb_pooled,40,0.4448,0.9791,0.4621
+Tomato,kg,naive_yesterday,39,0.1667,0.2887,0.2653
+Tomato,kg,ma7,39,0.1923,0.2313,0.3061
+Tomato,kg,xgb_pooled,39,0.2415,0.2574,0.3844
+MACRO_AVG,mixed,naive_yesterday,312,,,0.7306
+INR_WEIGHTED,INR,naive_yesterday,312,,,0.8755
+MACRO_AVG,mixed,ma7,312,,,0.6981
+INR_WEIGHTED,INR,ma7,312,,,0.8274
+MACRO_AVG,mixed,xgb_pooled,312,,,0.6314
+INR_WEIGHTED,INR,xgb_pooled,312,,,0.734

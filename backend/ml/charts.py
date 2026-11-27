@@ -46,7 +46,7 @@ def plot_actual_vs_predicted_chicken(test_preds_df: pd.DataFrame, out_dir: Path)
 
 def plot_wape_by_model(forecast_df: pd.DataFrame, out_dir: Path) -> Path:
     _style()
-    items_only = forecast_df[forecast_df["item"] != "ALL"]
+    items_only = forecast_df[~forecast_df["item"].isin(["MACRO_AVG", "INR_WEIGHTED", "ALL"])]
     pivot = items_only.pivot(index="item", columns="model", values="wape")
     order = [c for c in ["naive", "seasonal_naive", "ma7", "xgb_pooled"] if c in pivot.columns]
     pivot = pivot[order]
@@ -77,7 +77,7 @@ def plot_cold_start_curve(cold_df: pd.DataFrame, out_dir: Path) -> Path:
         sub = cold_df[cold_df["model"] == model_name].sort_values("history_days")
         ax.plot(
             sub["history_days"],
-            sub["wape"] * 100.0,
+            sub["inr_weighted_wape"] * 100.0,
             marker=marker,
             linewidth=2.0,
             label=model_name,
@@ -85,7 +85,7 @@ def plot_cold_start_curve(cold_df: pd.DataFrame, out_dir: Path) -> Path:
         )
     ax.set_xticks([14, 30, 60])
     ax.set_xlabel("Available Restaurant History (days)")
-    ax.set_ylabel("Overall WAPE (%)")
+    ax.set_ylabel("INR-Weighted WAPE (%)")
     ax.set_title("Cold-Start Curve: Pooled XGBoost Transfer vs 7-Day Moving Average")
     ax.legend(frameon=False)
     fig.tight_layout()
@@ -117,26 +117,74 @@ def plot_waste_predicted_vs_actual(waste_preds_df: pd.DataFrame, out_dir: Path) 
 
 def plot_waste_vs_stockouts_by_policy(order_sim_df: pd.DataFrame, out_dir: Path) -> Path:
     _style()
-    agg = order_sim_df[order_sim_df["item"] == "ALL"].copy()
+    agg = order_sim_df[order_sim_df["item"] == "TOTAL_INR"].copy()
     policies = agg["policy"].tolist()
 
-    fig, axes = plt.subplots(1, 2, figsize=(8.5, 3.8))
-    colors = ["#059669", "#64748b"]
+    fig, axes = plt.subplots(1, 2, figsize=(9.0, 4.0))
+    x = np.arange(len(policies))
 
-    axes[0].bar(policies, agg["total_waste_qty"], color=colors[: len(policies)], width=0.5)
-    axes[0].set_title("Total Waste Qty (40-Day Test)")
-    axes[0].set_ylabel("Total Waste Units")
-    axes[0].tick_params(axis="x", rotation=12)
+    axes[0].bar(x, agg["waste_cost"], width=0.35, label="Waste Cost (INR)", color="#d97706")
+    axes[0].bar(x, agg["stockout_cost"], width=0.35, bottom=agg["waste_cost"], label="Stockout Cost (INR)", color="#dc2626")
+    axes[0].set_xticks(x)
+    axes[0].set_xticklabels(policies, rotation=12, ha="right")
+    axes[0].set_title("Total Cost Breakdown (40-Day Test)")
+    axes[0].set_ylabel("INR")
+    axes[0].legend(frameon=False)
 
-    axes[1].bar(policies, agg["stockout_days"], color=colors[: len(policies)], width=0.5)
+    axes[1].bar(x, agg["stockout_days"], width=0.45, color="#0284c7")
+    axes[1].set_xticks(x)
+    axes[1].set_xticklabels(policies, rotation=12, ha="right")
     axes[1].set_title("Total Stockout Item-Days (40-Day Test)")
     axes[1].set_ylabel("Stockout Item-Days")
-    axes[1].tick_params(axis="x", rotation=12)
 
-    fig.suptitle("Order Policy Simulation: SmartStock vs Last Week's Average", y=1.02)
+    fig.suptitle("Order Policy Simulation: SmartStock vs Last Week's Average (INR)", y=1.02)
     fig.tight_layout()
     out_path = out_dir / "waste_vs_stockouts_by_policy.png"
     fig.savefig(out_path, dpi=DPI, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_order_tradeoff(tradeoff_df: pd.DataFrame, out_dir: Path) -> Path:
+    _style()
+    sweep = tradeoff_df[tradeoff_df["policy"] == "smartstock_sweep"].sort_values("z")
+    base = tradeoff_df[tradeoff_df["policy"] == "last_week_avg_baseline"].iloc[0]
+
+    fig, ax = plt.subplots(figsize=(7.8, 4.4))
+    ax.plot(
+        sweep["test_waste_cost"],
+        sweep["test_short_qty"],
+        marker="o",
+        linewidth=2.0,
+        color="#059669",
+        label="SmartStock (z sweep)",
+    )
+    for _, row in sweep.iterrows():
+        label = f"z={row['z']}" + (" *" if row["selected_on_val"] else "")
+        ax.annotate(
+            label,
+            (row["test_waste_cost"], row["test_short_qty"]),
+            textcoords="offset points",
+            xytext=(5, 5),
+            fontsize=8,
+        )
+
+    ax.scatter(
+        [base["test_waste_cost"]],
+        [base["test_short_qty"]],
+        color="#dc2626",
+        marker="X",
+        s=110,
+        zorder=5,
+        label="Baseline (last week's avg)",
+    )
+    ax.set_title("Service-Level Tradeoff: Total Waste Cost (INR) vs Stockout Units (40-Day Test)")
+    ax.set_xlabel("Total Waste Cost (INR)")
+    ax.set_ylabel("Total Stockout Units (mixed units)")
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    out_path = out_dir / "order_tradeoff.png"
+    fig.savefig(out_path, dpi=DPI)
     plt.close(fig)
     return out_path
 
