@@ -20,3 +20,7 @@ Recorded per `PLAN.md` Section 0 Rule 7.
     - `non_veg_dip` (Section 5 meat dip ×0.6): Maha Shivaratri, Janmashtami / Krishna Janmashtami, Ganesh Chaturthi, Good Friday, Buddha Purnima, Mahavir Jayanti, Guru Nanak Jayanti, Ram Navami, Navratri / Shravan fasting days, Gandhi Jayanti (dry/veg observance).
     - `general` (Section 5 general uplift ×1.15): Independence Day, Republic Day, regional bank/public holidays not matching peak/dip keywords.
     - `bakrid_flag`: explicit boolean flag when the holiday name matches Bakrid / Eid al-Adha / Id-ul-Zuha so Mutton receives its ×1.8 multiplier in the synthetic generator.
+
+## Phase A3 — Waste Normalization & Split Boundaries
+11. **Waste target normalization:** `wasted` is normalised by each item's trailing 14-day mean consumption (`scale = max(mean_14d_consumption, 1e-3)`), matching the consumption normalization denominator (`PLAN.md` Section 4.1/4.2) so cold-start items with near-zero historical waste never suffer divide-by-zero instability while preserving scale-invariance across items.
+12. **Train/Val/Test split:** Fixed 140/20/40 temporal split on `2026-05-01` → `2026-11-16` (`2026-05-01..2026-09-17` train, `2026-09-18..2026-10-07` val, `2026-10-08..2026-11-16` test). Saved models in `models_store/` are fit only on train with early stopping on val (zero test-window leakage).

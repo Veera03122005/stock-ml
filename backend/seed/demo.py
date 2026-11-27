@@ -312,17 +312,25 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
                     * float(math.exp(rng.normal(0.0, sigma)))
                 )
 
-                # Deliveries on item's delivery gap, sized by last week's average + noise
+                # Deliveries on item's delivery gap, sized by last week's average + buffer + noise
                 if day_idx % spec.delivery_gap_days == 0:
                     recent_avg = (
                         float(np.mean(cons_history[-7:]))
                         if cons_history
                         else spec.base_consumption
                     )
-                    target_supply = recent_avg * spec.delivery_gap_days * float(
-                        rng.uniform(1.02, 1.15)
-                    )
-                    delivered_raw = max(0.0, target_supply - opening * (0.3 if spec.shelf_life_days <= 1 else 0.85))
+                    base_rate = max(recent_avg, spec.base_consumption * 0.95)
+                    if spec.shelf_life_days <= 1:
+                        target_supply = base_rate * spec.delivery_gap_days * float(
+                            rng.uniform(1.02, 1.12)
+                        )
+                    else:
+                        buffer_stock = 0.35 * spec.base_consumption
+                        target_supply = (
+                            base_rate * spec.delivery_gap_days * float(rng.uniform(1.04, 1.15))
+                            + buffer_stock
+                        )
+                    delivered_raw = max(0.0, target_supply - opening)
                 else:
                     delivered_raw = 0.0
                 delivered = _round_unit(delivered_raw, spec.unit)

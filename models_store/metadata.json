@@ -1,0 +1,49 @@
+{
+  "seed": 42,
+  "consumption_features": [
+    "lag_1_norm",
+    "lag_7_norm",
+    "roll7_mean_norm",
+    "roll7_std_norm",
+    "dow",
+    "is_weekend",
+    "holiday_type_code",
+    "is_bakrid",
+    "days_to_next_holiday",
+    "temp_max",
+    "precipitation",
+    "heavy_rain",
+    "shelf_life_bucket"
+  ],
+  "waste_features": [
+    "yesterday_waste_ratio",
+    "roll7_waste_ratio",
+    "leftover_ratio",
+    "pred_cons_over_opening",
+    "shelf_life_days",
+    "shelf_life_bucket",
+    "dow",
+    "is_weekend",
+    "holiday_type_code",
+    "is_bakrid",
+    "days_to_next_holiday",
+    "temp_max",
+    "precipitation",
+    "heavy_rain"
+  ],
+  "splits": {
+    "train_start": "2026-05-01",
+    "train_end": "2026-09-17",
+    "val_start": "2026-09-18",
+    "val_end": "2026-10-07",
+    "test_start": "2026-10-08",
+    "test_end": "2026-11-16"
+  },
+  "rows": {
+    "train": 972,
+    "val": 154,
+    "test": 312
+  },
+  "val_consumption_mae": 2.2512,
+  "val_waste_mae": 0.8397
+}
