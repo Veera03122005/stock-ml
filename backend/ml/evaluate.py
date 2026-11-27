@@ -363,9 +363,10 @@ def _evaluate_cold_start_seed7(
     weather_map: dict[str, dict],
     holidays_map: dict[str, dict],
     cons_model,
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, dict[int, pd.DataFrame]]:
     """Test original seed-42 xgb_pooled on seed-7 restaurant using only its first 14 / 30 / 60 days."""
     rows_out = []
+    recs_by_hist: dict[int, pd.DataFrame] = {}
     cost_by_item = {it.name: float(it.cost_per_unit) for it in items}
 
     for hist_len in (14, 30, 60):
@@ -412,6 +413,7 @@ def _evaluate_cold_start_seed7(
                 records.append(
                     {
                         "item_name": item.name,
+                        "entry_date": t_date,
                         "actual": float(target_row.consumption),
                         "seasonal_naive": snaive_p,
                         "ma7": ma7_p,
@@ -420,6 +422,7 @@ def _evaluate_cold_start_seed7(
                 )
 
         rec_df = pd.DataFrame(records)
+        recs_by_hist[hist_len] = rec_df
         weights = rec_df["item_name"].map(cost_by_item).to_numpy(dtype=float)
         y_all = rec_df["actual"].to_numpy(dtype=float)
         denom_inr = float(np.sum(weights * np.abs(y_all)))
@@ -442,7 +445,7 @@ def _evaluate_cold_start_seed7(
                     "inr_weighted_wape": round(inr_wape, 4),
                 }
             )
-    return pd.DataFrame(rows_out)
+    return pd.DataFrame(rows_out), recs_by_hist
 
 
 def _simulate_window_physical(
@@ -489,6 +492,8 @@ def _simulate_window_physical(
         item_stockout_days = 0
         item_short_qty = 0.0
         item_waste = 0.0
+        daily_waste: list[float] = []
+        daily_short: list[float] = []
 
         item_z = z_by_item[item.name] if (z_by_item and item.name in z_by_item) else z_override
 
@@ -555,6 +560,8 @@ def _simulate_window_physical(
             item_demand += demand
             item_served += served
             item_waste += waste
+            daily_waste.append(float(waste))
+            daily_short.append(float(short))
             opening = closing
 
         per_item_stats.append(
@@ -569,6 +576,8 @@ def _simulate_window_physical(
                 "stockout_days": item_stockout_days,
                 "short_qty": round(item_short_qty, 2),
                 "total_waste_qty": round(item_waste, 2),
+                "daily_waste": daily_waste,
+                "daily_short": daily_short,
             }
         )
 
@@ -643,7 +652,7 @@ def _evaluate_robustness(
     holidays_map: dict[str, dict],
     cons_model,
     test_start,
-) -> pd.DataFrame:
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Evaluate unchanged seed-42 xgb_pooled over the seed-7 restaurant's 40-day test window."""
     cost_by_item = {it.name: float(it.cost_per_unit) for it in items}
     unit_by_item = {it.name: str(it.unit) for it in items}
@@ -688,7 +697,7 @@ def _evaluate_robustness(
             )
 
     rob_preds = pd.DataFrame(records)
-    return _aggregate_unit_safe_metrics(
+    rob_df = _aggregate_unit_safe_metrics(
         rob_preds,
         items,
         "actual_consumption",
@@ -696,6 +705,113 @@ def _evaluate_robustness(
         cost_by_item,
         unit_by_item,
     )
+    return rob_df, rob_preds
+
+
+def _bootstrap_macro_wape_diff(
+    preds_df: pd.DataFrame,
+    items: list[Item],
+    actual_col: str,
+    baseline_candidates: tuple[str, ...],
+    comparison_name: str,
+    window_label: str,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict:
+    """Block-bootstrap 95% CI (over test calendar days) for (xgb_pooled - best_baseline) macro WAPE."""
+    dates = sorted(preds_df["entry_date"].unique())
+    date_to_idx = {d: i for i, d in enumerate(dates)}
+    item_names = [it.name for it in items if not preds_df[preds_df["item_name"] == it.name].empty]
+    item_to_idx = {name: i for i, name in enumerate(item_names)}
+
+    t_days = len(dates)
+    k_items = len(item_names)
+    actual_mat = np.zeros((t_days, k_items), dtype=float)
+    err_mats = {m: np.zeros((t_days, k_items), dtype=float) for m in ("xgb_pooled", *baseline_candidates)}
+
+    for _, r in preds_df.iterrows():
+        di = date_to_idx[r["entry_date"]]
+        ii = item_to_idx[r["item_name"]]
+        y = float(r[actual_col])
+        actual_mat[di, ii] = y
+        for m, mat in err_mats.items():
+            mat[di, ii] = abs(y - float(r[m]))
+
+    def _macro_wape(mat: np.ndarray, idx: np.ndarray) -> float:
+        den = actual_mat[idx].sum(axis=0)
+        num = mat[idx].sum(axis=0)
+        valid = den > 0
+        return float(np.mean(num[valid] / den[valid]))
+
+    all_idx = np.arange(t_days)
+    best_base = min(baseline_candidates, key=lambda m: _macro_wape(err_mats[m], all_idx))
+    point_diff = _macro_wape(err_mats["xgb_pooled"], all_idx) - _macro_wape(err_mats[best_base], all_idx)
+
+    rng = np.random.default_rng(seed)
+    boot_diffs = np.empty(n_boot, dtype=float)
+    for b in range(n_boot):
+        draw = rng.integers(0, t_days, size=t_days)
+        boot_diffs[b] = _macro_wape(err_mats["xgb_pooled"], draw) - _macro_wape(err_mats[best_base], draw)
+
+    ci_low, ci_high = np.percentile(boot_diffs, [2.5, 97.5])
+    return {
+        "comparison": comparison_name,
+        "window": window_label,
+        "metric": f"macro_wape_diff (xgb_pooled - {best_base})",
+        "unit": "ratio",
+        "n_days": t_days,
+        "n_boot": n_boot,
+        "seed": seed,
+        "point_diff": round(float(point_diff), 4),
+        "ci_95_low": round(float(ci_low), 4),
+        "ci_95_high": round(float(ci_high), 4),
+    }
+
+
+def _bootstrap_cost_diff(
+    per_item_stats: list[dict],
+    base_stats: list[dict],
+    margin_multiplier: float,
+    comparison_name: str,
+    window_label: str,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict:
+    """Day-level bootstrap 95% CI (over test days) for (per_item_z - baseline) total INR cost."""
+    def _daily_total_inr(stats_list: list[dict]) -> np.ndarray:
+        t_days = len(stats_list[0]["daily_waste"])
+        tot = np.zeros(t_days, dtype=float)
+        for st in stats_list:
+            c = float(st["cost_per_unit"])
+            tot += np.asarray(st["daily_waste"], dtype=float) * c
+            tot += np.asarray(st["daily_short"], dtype=float) * (c * margin_multiplier)
+        return tot
+
+    pi_daily = _daily_total_inr(per_item_stats)
+    bl_daily = _daily_total_inr(base_stats)
+    diff_daily = pi_daily - bl_daily
+    t_days = len(diff_daily)
+    point_diff = float(np.sum(diff_daily))
+
+    rng = np.random.default_rng(seed)
+    boot_diffs = np.empty(n_boot, dtype=float)
+    for b in range(n_boot):
+        draw = rng.integers(0, t_days, size=t_days)
+        boot_diffs[b] = float(np.sum(diff_daily[draw]))
+
+    ci_low, ci_high = np.percentile(boot_diffs, [2.5, 97.5])
+    return {
+        "comparison": comparison_name,
+        "window": window_label,
+        "metric": f"total_cost_diff_inr (smartstock_per_item_z - last_week_avg_baseline @ {margin_multiplier}x)",
+        "unit": "INR",
+        "n_days": t_days,
+        "n_boot": n_boot,
+        "seed": seed,
+        "point_diff": round(point_diff, 2),
+        "ci_95_low": round(float(ci_low), 2),
+        "ci_95_high": round(float(ci_high), 2),
+    }
 
 
 def _df_to_markdown(df: pd.DataFrame) -> str:
@@ -768,7 +884,7 @@ def run_evaluation(
         )
 
         # 3. Real Cold-Start on seed=7 restaurant (first 14 / 30 / 60 days vs ma7 & seasonal_naive)
-        cold_df = _evaluate_cold_start_seed7(
+        cold_df, cold_recs = _evaluate_cold_start_seed7(
             db, restaurant, items, seed7_rows, weather_map, holidays_map, cons_model
         )
 
@@ -857,7 +973,7 @@ def run_evaluation(
 
         # 4b. Margin sensitivity sweep (order_sensitivity.csv) across [0.6, 1.0, 1.5, 2.0, 2.5]
         sens_rows = []
-        per_item_z_06: dict[str, float] = {}
+        per_item_test_by_mult: dict[float, list[dict]] = {}
 
         for mult in MARGIN_MULTIPLIERS:
             # Global z selected on validation
@@ -889,8 +1005,7 @@ def run_evaluation(
                 )
                 chosen_z_map[it.name] = best_iz
                 per_item_test_stats.append(test_phys_by_z[best_iz][idx_item])
-            if mult == DEFAULT_MARGIN_MULTIPLIER:
-                per_item_z_06 = dict(chosen_z_map)
+            per_item_test_by_mult[mult] = per_item_test_stats
 
             pi_tot = _score_inr_costs(per_item_test_stats, "smartstock_per_item_z", mult)[-1]
             z_summary = ",".join(f"{k[:2]}:{v}" for k, v in chosen_z_map.items())
@@ -940,23 +1055,54 @@ def run_evaluation(
         sens_df = pd.DataFrame(sens_rows)
 
         # 4c. Per-item & TOTAL_INR Order simulation table (order_simulation.csv at 0.6x)
-        per_item_test_06 = [
-            test_phys_by_z[per_item_z_06[it.name]][idx_item]
-            for idx_item, it in enumerate(items)
-        ]
         order_sim_df = pd.DataFrame(
             _score_inr_costs(test_phys_by_z[best_z_06], f"smartstock_best_z_{best_z_06}", DEFAULT_MARGIN_MULTIPLIER)
-            + _score_inr_costs(per_item_test_06, "smartstock_per_item_z", DEFAULT_MARGIN_MULTIPLIER)
+            + _score_inr_costs(per_item_test_by_mult[DEFAULT_MARGIN_MULTIPLIER], "smartstock_per_item_z", DEFAULT_MARGIN_MULTIPLIER)
             + _score_inr_costs(heur_test_phys, "smartstock_heuristic_z", DEFAULT_MARGIN_MULTIPLIER)
             + _score_inr_costs(base_test_phys, "last_week_avg_baseline", DEFAULT_MARGIN_MULTIPLIER)
         )
 
         # 5. Robustness on seed-7 restaurant (test window)
-        rob_df = _evaluate_robustness(
+        rob_df, rob_preds = _evaluate_robustness(
             db, restaurant, items, seed7_rows, weather_map, holidays_map, cons_model, test_start
         )
 
-        # Write all 7 CSV tables
+        # 6. Bootstrap 95% confidence intervals (1000 resamples over test days, seed 42)
+        c14_window = str(cold_df[cold_df["history_days"] == 14].iloc[0]["eval_window"])
+        test_window_label = f"{test_start.isoformat()}..{test_end.isoformat()}"
+        ci_rows = [
+            _bootstrap_macro_wape_diff(
+                cons_preds_df, items, "actual_consumption",
+                ("naive", "seasonal_naive", "ma7"),
+                "main_test_macro_wape", test_window_label,
+                n_boot=1000, seed=42,
+            ),
+            _bootstrap_macro_wape_diff(
+                cold_recs[14], items, "actual",
+                ("seasonal_naive", "ma7"),
+                "cold_start_14d_macro_wape", c14_window,
+                n_boot=1000, seed=42,
+            ),
+            _bootstrap_macro_wape_diff(
+                rob_preds, items, "actual_consumption",
+                ("naive", "seasonal_naive", "ma7"),
+                "robustness_macro_wape", test_window_label,
+                n_boot=1000, seed=42,
+            ),
+            _bootstrap_cost_diff(
+                per_item_test_by_mult[0.6], base_test_phys, 0.6,
+                "order_cost_0.6x", test_window_label,
+                n_boot=1000, seed=42,
+            ),
+            _bootstrap_cost_diff(
+                per_item_test_by_mult[1.5], base_test_phys, 1.5,
+                "order_cost_1.5x", test_window_label,
+                n_boot=1000, seed=42,
+            ),
+        ]
+        bootstrap_df = pd.DataFrame(ci_rows)
+
+        # Write all 8 CSV tables
         forecast_df.to_csv(tables_dir / "forecast_metrics.csv", index=False)
         waste_df.to_csv(tables_dir / "waste_metrics.csv", index=False)
         cold_df.to_csv(tables_dir / "cold_start.csv", index=False)
@@ -964,6 +1110,7 @@ def run_evaluation(
         tradeoff_df.to_csv(tables_dir / "order_tradeoff.csv", index=False)
         sens_df.to_csv(tables_dir / "order_sensitivity.csv", index=False)
         rob_df.to_csv(tables_dir / "robustness.csv", index=False)
+        bootstrap_df.to_csv(tables_dir / "bootstrap_ci.csv", index=False)
 
         # Generate all 8 300-dpi charts
         plot_actual_vs_predicted_chicken(cons_preds_df, charts_dir)
@@ -1031,7 +1178,31 @@ def run_evaluation(
         c30 = cold_df[cold_df["history_days"] == 30].set_index("model")
         c60 = cold_df[cold_df["history_days"] == 60].set_index("model")
 
-        # Identify where SmartStock loses across margin sensitivity multipliers
+        # Identify sensitivity comparisons dynamically from sens_df and bootstrap_df
+        ci_by_comp = bootstrap_df.set_index("comparison")
+        ci_main = ci_by_comp.loc["main_test_macro_wape"]
+        ci_c14 = ci_by_comp.loc["cold_start_14d_macro_wape"]
+        ci_rob = ci_by_comp.loc["robustness_macro_wape"]
+        ci_cost06 = ci_by_comp.loc["order_cost_0.6x"]
+        ci_cost15 = ci_by_comp.loc["order_cost_1.5x"]
+
+        sens_by_mult = {}
+        for mult in MARGIN_MULTIPLIERS:
+            sub = sens_df[sens_df["margin_multiplier"] == mult].set_index("policy")
+            bl_c = float(sub.loc["last_week_avg_baseline", "test_total_cost"])
+            g_c = float(sub.loc["smartstock_global_z", "test_total_cost"])
+            pi_c = float(sub.loc["smartstock_per_item_z", "test_total_cost"])
+            h_c = float(sub.loc["smartstock_heuristic_z", "test_total_cost"])
+            sens_by_mult[mult] = {
+                "g_pct": ((g_c - bl_c) / bl_c) * 100.0,
+                "pi_pct": ((pi_c - bl_c) / bl_c) * 100.0,
+                "h_c": h_c,
+                "bl_c": bl_c,
+            }
+        pi_abs_pcts = [abs(sens_by_mult[m]["pi_pct"]) for m in MARGIN_MULTIPLIERS]
+        pi_min_pct, pi_max_pct = min(pi_abs_pcts), max(pi_abs_pcts)
+        g_06_pct = sens_by_mult[0.6]["g_pct"]
+        g_high_max_abs = max(abs(sens_by_mult[m]["g_pct"]) for m in (1.0, 1.5, 2.0, 2.5))
         sens_losses = []
         for mult in MARGIN_MULTIPLIERS:
             sub = sens_df[sens_df["margin_multiplier"] == mult].set_index("policy")
@@ -1048,7 +1219,7 @@ def run_evaluation(
 
 ## 1. Consumption Forecast Metrics (`forecast_metrics.csv`)
 
-Across all 8 items (avoiding mixed-unit MAE/RMSE totals), `xgb_pooled` achieved a macro-average WAPE of **{float(fc_macro.loc['xgb_pooled','wape'])*100:.2f}%** (vs `ma7` **{float(fc_macro.loc['ma7','wape'])*100:.2f}%**, `seasonal_naive` **{float(fc_macro.loc['seasonal_naive','wape'])*100:.2f}%**, `naive` **{float(fc_macro.loc['naive','wape'])*100:.2f}%**) and an INR-weighted WAPE of **{float(fc_inr.loc['xgb_pooled','wape'])*100:.2f}%** (vs `ma7` **{float(fc_inr.loc['ma7','wape'])*100:.2f}%**, `seasonal_naive` **{float(fc_inr.loc['seasonal_naive','wape'])*100:.2f}%**). Where `xgb_pooled` did **not** beat the best baseline: {fc_loss_note}.
+Across all 8 items (avoiding mixed-unit MAE/RMSE totals), `xgb_pooled` achieved a macro-average WAPE of **{float(fc_macro.loc['xgb_pooled','wape'])*100:.2f}%** (vs `ma7` **{float(fc_macro.loc['ma7','wape'])*100:.2f}%**, `seasonal_naive` **{float(fc_macro.loc['seasonal_naive','wape'])*100:.2f}%**, `naive` **{float(fc_macro.loc['naive','wape'])*100:.2f}%**) and an INR-weighted WAPE of **{float(fc_inr.loc['xgb_pooled','wape'])*100:.2f}%** (vs `ma7` **{float(fc_inr.loc['ma7','wape'])*100:.2f}%**, `seasonal_naive` **{float(fc_inr.loc['seasonal_naive','wape'])*100:.2f}%**). Over 1,000 test-day bootstrap resamples, the macro-WAPE difference vs best baseline (`seasonal_naive`) is **{float(ci_main['point_diff'])*100:+.2f} pp** (95% CI: **[{float(ci_main['ci_95_low'])*100:+.2f}, {float(ci_main['ci_95_high'])*100:+.2f}] pp**). Where `xgb_pooled` did **not** beat the best baseline: {fc_loss_note}.
 
 {_df_to_markdown(forecast_df[forecast_df["item"].isin(["Chicken", "Mutton", "Eggs", "Rice", "MACRO_AVG", "INR_WEIGHTED"])])}
 
@@ -1060,7 +1231,7 @@ On daily waste prediction, `xgb_pooled` achieved a macro-average WAPE of **{floa
 
 ## 3. Real Cold-Start on Seed-7 Restaurant (`cold_start.csv`)
 
-Training `xgb_pooled` strictly on the `seed=42` demo restaurant and evaluating with zero retraining on the independent `seed=7` restaurant (factors perturbed `±20%`), giving the models only that new restaurant's first `14`, `30`, and `60` days of history before walking forward 40 days: `xgb_pooled` achieved **{float(c14.loc['xgb_pooled','inr_weighted_wape'])*100:.2f}%** INR-weighted WAPE at 14 days (vs `ma7` **{float(c14.loc['ma7','inr_weighted_wape'])*100:.2f}%**, `seasonal_naive` **{float(c14.loc['seasonal_naive','inr_weighted_wape'])*100:.2f}%**), **{float(c30.loc['xgb_pooled','inr_weighted_wape'])*100:.2f}%** at 30 days (vs `ma7` **{float(c30.loc['ma7','inr_weighted_wape'])*100:.2f}%**, `seasonal_naive` **{float(c30.loc['seasonal_naive','inr_weighted_wape'])*100:.2f}%**), and **{float(c60.loc['xgb_pooled','inr_weighted_wape'])*100:.2f}%** at 60 days (vs `ma7` **{float(c60.loc['ma7','inr_weighted_wape'])*100:.2f}%**, `seasonal_naive` **{float(c60.loc['seasonal_naive','inr_weighted_wape'])*100:.2f}%**). Mean-normalized pooling transfers cross-restaurant demand patterns immediately after day 14 without local retraining.
+Training `xgb_pooled` strictly on the `seed=42` demo restaurant and evaluating with zero retraining on the independent `seed=7` restaurant (factors perturbed `±20%`), giving the models only that new restaurant's first `14`, `30`, and `60` days of history before walking forward 40 days: `xgb_pooled` achieved **{float(c14.loc['xgb_pooled','inr_weighted_wape'])*100:.2f}%** INR-weighted WAPE at 14 days (vs `ma7` **{float(c14.loc['ma7','inr_weighted_wape'])*100:.2f}%**, `seasonal_naive` **{float(c14.loc['seasonal_naive','inr_weighted_wape'])*100:.2f}%**; 14-day macro-WAPE difference vs `seasonal_naive`: **{float(ci_c14['point_diff'])*100:+.2f} pp**, 95% CI **[{float(ci_c14['ci_95_low'])*100:+.2f}, {float(ci_c14['ci_95_high'])*100:+.2f}] pp**), **{float(c30.loc['xgb_pooled','inr_weighted_wape'])*100:.2f}%** at 30 days (vs `ma7` **{float(c30.loc['ma7','inr_weighted_wape'])*100:.2f}%**, `seasonal_naive` **{float(c30.loc['seasonal_naive','inr_weighted_wape'])*100:.2f}%**), and **{float(c60.loc['xgb_pooled','inr_weighted_wape'])*100:.2f}%** at 60 days (vs `ma7` **{float(c60.loc['ma7','inr_weighted_wape'])*100:.2f}%**, `seasonal_naive` **{float(c60.loc['seasonal_naive','inr_weighted_wape'])*100:.2f}%**). Because each history length evaluates a shifted seasonal window, compare models **within** each row rather than across rows.
 
 {_df_to_markdown(cold_df)}
 
@@ -1078,21 +1249,35 @@ Sweeping `z` across `[0, 0.25, 0.5, 0.75, 1.0, 1.28, 1.5]` strictly on the 20-da
 
 ## 6. Margin Sensitivity (`order_sensitivity.csv`)
 
-Varying the dish-based `lost_margin` multiplier across `[0.6, 1.0, 1.5, 2.0, 2.5] × cost_per_unit` and re-selecting `z` strictly on the **validation** window for each multiplier shows how optimal safety stock shifts upward as stockouts become costlier: both `smartstock_global_z` and `smartstock_per_item_z` beat `last_week_avg_baseline` across every multiplier, whereas `smartstock_heuristic_z` loses when stockout margins are modest (`{sens_loss_note}`).
+Varying the dish-based `lost_margin` multiplier across `[0.6, 1.0, 1.5, 2.0, 2.5] × cost_per_unit` and re-selecting `z` strictly on the **validation** window for each multiplier shows that `smartstock_global_z` beats `last_week_avg_baseline` clearly only at `0.6x` (**{g_06_pct:+.1f}%**, i.e. ~−21%) and stays within `~1%` of the baseline (within **±{g_high_max_abs:.1f}%**, practically a tie) from `1.0x` to `2.5x`, whereas `smartstock_per_item_z` beats the baseline by **{pi_min_pct:.0f}–{pi_max_pct:.0f}%** across every multiplier (**₹{float(ci_cost06['point_diff']):+,.2f}** at `0.6x`, 95% CI **[₹{float(ci_cost06['ci_95_low']):+,.2f}, ₹{float(ci_cost06['ci_95_high']):+,.2f}]**; **₹{float(ci_cost15['point_diff']):+,.2f}** at `1.5x`, 95% CI **[₹{float(ci_cost15['ci_95_low']):+,.2f}, ₹{float(ci_cost15['ci_95_high']):+,.2f}]**). Per-item validation keeps selected `z` low (**0.0–0.5**) for 1-day-shelf proteins (`Chicken`, `Mutton`, `Fish`) and higher (**0.5–1.5**, specifically **1.0–1.5** on Eggs, Cooking oil, Onion, Tomato) for longer-shelf items. The un-tuned heuristic (`smartstock_heuristic_z`) loses to the baseline at every tested multiplier ({sens_loss_note}).
 
 {_df_to_markdown(sens_df)}
 
 ## 7. Robustness Under ±20% Factor Shift (`robustness.csv`)
 
-Testing the unchanged `seed=42` `xgb_pooled` model (zero retraining) over the 40-day test window (`{test_start.isoformat()}..{test_end.isoformat()}`) of the `seed=7` restaurant (`dow_mult={perturb_info['dow_mult']}`, `holiday_mult={perturb_info['holiday_mult']}`, `weather_mult={perturb_info['weather_mult']}`, `sigma_mult={perturb_info['sigma_mult']}`) yielded **{float(rob_macro.loc['xgb_pooled','wape'])*100:.2f}%** macro WAPE and **{float(rob_inr.loc['xgb_pooled','wape'])*100:.2f}%** INR-weighted WAPE, outperforming `ma7` (**{float(rob_inr.loc['ma7','wape'])*100:.2f}%** INR-weighted), `seasonal_naive` (**{float(rob_inr.loc['seasonal_naive','wape'])*100:.2f}%** INR-weighted), and `naive` (**{float(rob_inr.loc['naive','wape'])*100:.2f}%** INR-weighted).
+Testing the unchanged `seed=42` `xgb_pooled` model (zero retraining) over the 40-day test window (`{test_start.isoformat()}..{test_end.isoformat()}`) of the `seed=7` restaurant (`dow_mult={perturb_info['dow_mult']}`, `holiday_mult={perturb_info['holiday_mult']}`, `weather_mult={perturb_info['weather_mult']}`, `sigma_mult={perturb_info['sigma_mult']}`) yielded **{float(rob_macro.loc['xgb_pooled','wape'])*100:.2f}%** macro WAPE and **{float(rob_inr.loc['xgb_pooled','wape'])*100:.2f}%** INR-weighted WAPE, outperforming `ma7` (**{float(rob_inr.loc['ma7','wape'])*100:.2f}%** INR-weighted), `seasonal_naive` (**{float(rob_inr.loc['seasonal_naive','wape'])*100:.2f}%** INR-weighted), and `naive` (**{float(rob_inr.loc['naive','wape'])*100:.2f}%** INR-weighted). The 1,000-resample test-day macro-WAPE difference vs `seasonal_naive` is **{float(ci_rob['point_diff'])*100:+.2f} pp** (95% CI: **[{float(ci_rob['ci_95_low'])*100:+.2f}, {float(ci_rob['ci_95_high'])*100:+.2f}] pp**).
 
 {_df_to_markdown(rob_df[rob_df["item"].isin(["Chicken", "Mutton", "Eggs", "Rice", "MACRO_AVG", "INR_WEIGHTED"])])}
+
+## 8. Bootstrap 95% Confidence Intervals (`bootstrap_ci.csv`)
+
+Computed via 1,000 day-level bootstrap resamples (`seed=42`) over each evaluation window (`xgb_pooled - best_baseline` for macro WAPE; `smartstock_per_item_z - last_week_avg_baseline` for 40-day total INR cost):
+
+{_df_to_markdown(bootstrap_df)}
+
+## 9. Limitations
+
+- **Synthetic data:** All 200 days of consumption, delivery, closing, and waste quantities are generated synthetically (`SEED=42`); only historical weather and Indian holiday schedules are real observations.
+- **Same-generator robustness test:** The `seed=7` robustness restaurant shifts existing generator multipliers by `±20%` rather than testing structural drift from an independent real-world kitchen.
+- **40-day test window:** Held-out accuracy, order simulations, sensitivity, and robustness are measured over a single 40-day horizon (`2026-10-08` → `2026-11-16`), leaving day-level INR cost differences with relatively wide bootstrap intervals.
+- **Non-comparable seasonal windows in cold-start:** The `14`-, `30`-, and `60`-day cold-start evaluations cover consecutive post-onboarding 40-day periods (`2026-05-15..2026-06-23`, `2026-05-31..2026-07-09`, `2026-06-30..2026-08-08`), so comparisons must be made **within** each row rather than across rows.
+- **`z = 0` sits at the grid boundary:** The service-level sweep is bounded below at `z = 0.0` (no negative safety-factor shading), which is repeatedly selected for 1-day perishables (`Chicken`, `Mutton`, `Fish` at `0.6x`).
 """
         (r_dir / "RESULTS.md").write_text(results_md, encoding="utf-8")
 
         return {
             "best_val_z_06": best_z_06,
-            "per_item_val_z_06": per_item_z_06,
+            "per_item_val_z_06": {k: v for k, v in zip([it.name for it in items], [float(x.split(":")[1]) for x in next(r["selected_z"] for r in sens_rows if r["margin_multiplier"] == DEFAULT_MARGIN_MULTIPLIER and r["policy"] == "smartstock_per_item_z").split(",")])},
             "forecast_macro_wape": {m: round(float(fc_macro.loc[m, "wape"]) * 100, 2) for m in fc_macro.index},
             "forecast_inr_wape": {m: round(float(fc_inr.loc[m, "wape"]) * 100, 2) for m in fc_inr.index},
             "waste_macro_wape": {m: round(float(w_macro.loc[m, "wape"]) * 100, 2) for m in w_macro.index},
@@ -1106,6 +1291,7 @@ Testing the unchanged `seed=42` `xgb_pooled` model (zero retraining) over the 40
                 }
                 for k in sim_tot.index
             },
+            "bootstrap_ci": ci_rows,
             "robustness_perturb": perturb_info,
             "robustness_inr_wape": {m: round(float(rob_inr.loc[m, "wape"]) * 100, 2) for m in rob_inr.index},
         }

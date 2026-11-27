@@ -4,7 +4,7 @@
 
 ## 1. Consumption Forecast Metrics (`forecast_metrics.csv`)
 
-Across all 8 items (avoiding mixed-unit MAE/RMSE totals), `xgb_pooled` achieved a macro-average WAPE of **6.01%** (vs `ma7` **10.07%**, `seasonal_naive` **8.16%**, `naive` **12.32%**) and an INR-weighted WAPE of **5.32%** (vs `ma7` **6.90%**, `seasonal_naive` **6.89%**). Where `xgb_pooled` did **not** beat the best baseline: Mutton (5.36% vs ma7 4.60%), Fish (4.28% vs naive 4.08%).
+Across all 8 items (avoiding mixed-unit MAE/RMSE totals), `xgb_pooled` achieved a macro-average WAPE of **6.01%** (vs `ma7` **10.07%**, `seasonal_naive` **8.16%**, `naive` **12.32%**) and an INR-weighted WAPE of **5.32%** (vs `ma7` **6.90%**, `seasonal_naive` **6.89%**). Over 1,000 test-day bootstrap resamples, the macro-WAPE difference vs best baseline (`seasonal_naive`) is **-2.15 pp** (95% CI: **[-2.91, -1.46] pp**). Where `xgb_pooled` did **not** beat the best baseline: Mutton (5.36% vs ma7 4.60%), Fish (4.28% vs naive 4.08%).
 
 | item | unit | model | n | mae | rmse | wape |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ On daily waste prediction, `xgb_pooled` achieved a macro-average WAPE of **63.14
 
 ## 3. Real Cold-Start on Seed-7 Restaurant (`cold_start.csv`)
 
-Training `xgb_pooled` strictly on the `seed=42` demo restaurant and evaluating with zero retraining on the independent `seed=7` restaurant (factors perturbed `±20%`), giving the models only that new restaurant's first `14`, `30`, and `60` days of history before walking forward 40 days: `xgb_pooled` achieved **5.59%** INR-weighted WAPE at 14 days (vs `ma7` **8.12%**, `seasonal_naive` **7.55%**), **5.51%** at 30 days (vs `ma7` **7.88%**, `seasonal_naive` **7.58%**), and **5.64%** at 60 days (vs `ma7` **8.55%**, `seasonal_naive` **7.61%**). Mean-normalized pooling transfers cross-restaurant demand patterns immediately after day 14 without local retraining.
+Training `xgb_pooled` strictly on the `seed=42` demo restaurant and evaluating with zero retraining on the independent `seed=7` restaurant (factors perturbed `±20%`), giving the models only that new restaurant's first `14`, `30`, and `60` days of history before walking forward 40 days: `xgb_pooled` achieved **5.59%** INR-weighted WAPE at 14 days (vs `ma7` **8.12%**, `seasonal_naive` **7.55%**; 14-day macro-WAPE difference vs `seasonal_naive`: **-1.74 pp**, 95% CI **[-2.47, -1.02] pp**), **5.51%** at 30 days (vs `ma7` **7.88%**, `seasonal_naive` **7.58%**), and **5.64%** at 60 days (vs `ma7` **8.55%**, `seasonal_naive` **7.61%**). Because each history length evaluates a shifted seasonal window, compare models **within** each row rather than across rows.
 
 | history_days | eval_window | model | n | macro_wape | inr_weighted_wape |
 | --- | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ Sweeping `z` across `[0, 0.25, 0.5, 0.75, 1.0, 1.28, 1.5]` strictly on the 20-da
 
 ## 6. Margin Sensitivity (`order_sensitivity.csv`)
 
-Varying the dish-based `lost_margin` multiplier across `[0.6, 1.0, 1.5, 2.0, 2.5] × cost_per_unit` and re-selecting `z` strictly on the **validation** window for each multiplier shows how optimal safety stock shifts upward as stockouts become costlier: both `smartstock_global_z` and `smartstock_per_item_z` beat `last_week_avg_baseline` across every multiplier, whereas `smartstock_heuristic_z` loses when stockout margins are modest (`smartstock_heuristic_z at 0.6x (₹85,908.46 vs baseline ₹71,944.26); smartstock_heuristic_z at 1.0x (₹87,594.77 vs baseline ₹76,373.00); smartstock_heuristic_z at 1.5x (₹89,702.65 vs baseline ₹81,908.92); smartstock_heuristic_z at 2.0x (₹91,810.53 vs baseline ₹87,444.83); smartstock_heuristic_z at 2.5x (₹93,918.41 vs baseline ₹92,980.75)`).
+Varying the dish-based `lost_margin` multiplier across `[0.6, 1.0, 1.5, 2.0, 2.5] × cost_per_unit` and re-selecting `z` strictly on the **validation** window for each multiplier shows that `smartstock_global_z` beats `last_week_avg_baseline` clearly only at `0.6x` (**-21.3%**, i.e. ~−21%) and stays within `~1%` of the baseline (within **±1.1%**, practically a tie) from `1.0x` to `2.5x`, whereas `smartstock_per_item_z` beats the baseline by **6–25%** across every multiplier (**₹-17,875.65** at `0.6x`, 95% CI **[₹-27,099.34, ₹-9,518.89]**; **₹-4,966.64** at `1.5x`, 95% CI **[₹-15,934.73, ₹+4,251.41]**). Per-item validation keeps selected `z` low (**0.0–0.5**) for 1-day-shelf proteins (`Chicken`, `Mutton`, `Fish`) and higher (**0.5–1.5**, specifically **1.0–1.5** on Eggs, Cooking oil, Onion, Tomato) for longer-shelf items. The un-tuned heuristic (`smartstock_heuristic_z`) loses to the baseline at every tested multiplier (smartstock_heuristic_z at 0.6x (₹85,908.46 vs baseline ₹71,944.26); smartstock_heuristic_z at 1.0x (₹87,594.77 vs baseline ₹76,373.00); smartstock_heuristic_z at 1.5x (₹89,702.65 vs baseline ₹81,908.92); smartstock_heuristic_z at 2.0x (₹91,810.53 vs baseline ₹87,444.83); smartstock_heuristic_z at 2.5x (₹93,918.41 vs baseline ₹92,980.75)).
 
 | margin_multiplier | policy | selected_z | test_waste_cost | test_stockout_cost | test_stockout_days | test_short_qty | test_total_cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ Varying the dish-based `lost_margin` multiplier across `[0.6, 1.0, 1.5, 2.0, 2.5
 
 ## 7. Robustness Under ±20% Factor Shift (`robustness.csv`)
 
-Testing the unchanged `seed=42` `xgb_pooled` model (zero retraining) over the 40-day test window (`2026-10-08..2026-11-16`) of the `seed=7` restaurant (`dow_mult=1.05`, `holiday_mult=1.1589`, `weather_mult=1.1103`, `sigma_mult=0.8901`) yielded **5.38%** macro WAPE and **4.90%** INR-weighted WAPE, outperforming `ma7` (**6.86%** INR-weighted), `seasonal_naive` (**6.30%** INR-weighted), and `naive` (**8.14%** INR-weighted).
+Testing the unchanged `seed=42` `xgb_pooled` model (zero retraining) over the 40-day test window (`2026-10-08..2026-11-16`) of the `seed=7` restaurant (`dow_mult=1.05`, `holiday_mult=1.1589`, `weather_mult=1.1103`, `sigma_mult=0.8901`) yielded **5.38%** macro WAPE and **4.90%** INR-weighted WAPE, outperforming `ma7` (**6.86%** INR-weighted), `seasonal_naive` (**6.30%** INR-weighted), and `naive` (**8.14%** INR-weighted). The 1,000-resample test-day macro-WAPE difference vs `seasonal_naive` is **-2.30 pp** (95% CI: **[-3.11, -1.50] pp**).
 
 | item | unit | model | n | mae | rmse | wape |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -157,3 +157,23 @@ Testing the unchanged `seed=42` `xgb_pooled` model (zero retraining) over the 40
 | INR_WEIGHTED | INR | ma7 | 311 |  |  | 0.0686 |
 | MACRO_AVG | mixed | xgb_pooled | 311 |  |  | 0.0538 |
 | INR_WEIGHTED | INR | xgb_pooled | 311 |  |  | 0.049 |
+
+## 8. Bootstrap 95% Confidence Intervals (`bootstrap_ci.csv`)
+
+Computed via 1,000 day-level bootstrap resamples (`seed=42`) over each evaluation window (`xgb_pooled - best_baseline` for macro WAPE; `smartstock_per_item_z - last_week_avg_baseline` for 40-day total INR cost):
+
+| comparison | window | metric | unit | n_days | n_boot | seed | point_diff | ci_95_low | ci_95_high |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| main_test_macro_wape | 2026-10-08..2026-11-16 | macro_wape_diff (xgb_pooled - seasonal_naive) | ratio | 40 | 1000 | 42 | -0.0215 | -0.0291 | -0.0146 |
+| cold_start_14d_macro_wape | 2026-05-15..2026-06-23 | macro_wape_diff (xgb_pooled - seasonal_naive) | ratio | 40 | 1000 | 42 | -0.0174 | -0.0247 | -0.0102 |
+| robustness_macro_wape | 2026-10-08..2026-11-16 | macro_wape_diff (xgb_pooled - seasonal_naive) | ratio | 40 | 1000 | 42 | -0.023 | -0.0311 | -0.015 |
+| order_cost_0.6x | 2026-10-08..2026-11-16 | total_cost_diff_inr (smartstock_per_item_z - last_week_avg_baseline @ 0.6x) | INR | 40 | 1000 | 42 | -17875.65 | -27099.34 | -9518.89 |
+| order_cost_1.5x | 2026-10-08..2026-11-16 | total_cost_diff_inr (smartstock_per_item_z - last_week_avg_baseline @ 1.5x) | INR | 40 | 1000 | 42 | -4966.64 | -15934.73 | 4251.41 |
+
+## 9. Limitations
+
+- **Synthetic data:** All 200 days of consumption, delivery, closing, and waste quantities are generated synthetically (`SEED=42`); only historical weather and Indian holiday schedules are real observations.
+- **Same-generator robustness test:** The `seed=7` robustness restaurant shifts existing generator multipliers by `±20%` rather than testing structural drift from an independent real-world kitchen.
+- **40-day test window:** Held-out accuracy, order simulations, sensitivity, and robustness are measured over a single 40-day horizon (`2026-10-08` → `2026-11-16`), leaving day-level INR cost differences with relatively wide bootstrap intervals.
+- **Non-comparable seasonal windows in cold-start:** The `14`-, `30`-, and `60`-day cold-start evaluations cover consecutive post-onboarding 40-day periods (`2026-05-15..2026-06-23`, `2026-05-31..2026-07-09`, `2026-06-30..2026-08-08`), so comparisons must be made **within** each row rather than across rows.
+- **`z = 0` sits at the grid boundary:** The service-level sweep is bounded below at `z = 0.0` (no negative safety-factor shading), which is repeatedly selected for 1-day perishables (`Chicken`, `Mutton`, `Fish` at `0.6x`).

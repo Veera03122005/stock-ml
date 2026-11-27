@@ -1,0 +1,6 @@
+comparison,window,metric,unit,n_days,n_boot,seed,point_diff,ci_95_low,ci_95_high
+main_test_macro_wape,2026-10-08..2026-11-16,macro_wape_diff (xgb_pooled - seasonal_naive),ratio,40,1000,42,-0.0215,-0.0291,-0.0146
+cold_start_14d_macro_wape,2026-05-15..2026-06-23,macro_wape_diff (xgb_pooled - seasonal_naive),ratio,40,1000,42,-0.0174,-0.0247,-0.0102
+robustness_macro_wape,2026-10-08..2026-11-16,macro_wape_diff (xgb_pooled - seasonal_naive),ratio,40,1000,42,-0.023,-0.0311,-0.015
+order_cost_0.6x,2026-10-08..2026-11-16,total_cost_diff_inr (smartstock_per_item_z - last_week_avg_baseline @ 0.6x),INR,40,1000,42,-17875.65,-27099.34,-9518.89
+order_cost_1.5x,2026-10-08..2026-11-16,total_cost_diff_inr (smartstock_per_item_z - last_week_avg_baseline @ 1.5x),INR,40,1000,42,-4966.64,-15934.73,4251.41
