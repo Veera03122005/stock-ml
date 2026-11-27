@@ -98,7 +98,7 @@ Sweeping `z` across `[0, 0.25, 0.5, 0.75, 1.0, 1.28, 1.5]` strictly on the 20-da
 
 ## 6. Robustness Under ±20% Factor Shift (`robustness.csv`)
 
-Testing the unchanged original `xgb_pooled` model (no retraining) on a second `seed=7` synthetic dataset with `dow`, `holiday`, `weather`, and `sigma` perturbed by `±20%` (`dow_mult=1.05`, `holiday_mult=1.1589`, `weather_mult=1.1103`, `sigma_mult=0.8901`) yielded **5.38%** macro WAPE and **4.90%** INR-weighted WAPE, outperforming `ma7` (**6.86%** INR-weighted) and `seasonal_naive` (**6.30%** INR-weighted), though accuracy degrades relative to the unperturbed test set as expected under regime shift.
+Testing the unchanged original `xgb_pooled` model (no retraining) on a second `seed=7` synthetic dataset with `dow`, `holiday`, `weather`, and `sigma` perturbed by `±20%` (`dow_mult=1.05`, `holiday_mult=1.1589`, `weather_mult=1.1103`, `sigma_mult=0.8901`) yielded **5.38%** macro WAPE and **4.90%** INR-weighted WAPE, outperforming `ma7` (**6.86%** INR-weighted) and `seasonal_naive` (**6.30%** INR-weighted) under the shifted regime (vs **5.32%** on the unperturbed test set).
 
 | item | unit | model | n | mae | rmse | wape |
 | --- | --- | --- | --- | --- | --- | --- |
