@@ -1054,6 +1054,29 @@ def run_evaluation(
 
         sens_df = pd.DataFrame(sens_rows)
 
+        # Persist 1.5x per-item z policy for the live order engine
+        if 1.5 in per_item_test_by_mult:
+            z_15_map = {}
+            row_15 = next(
+                (r for r in sens_rows if r["margin_multiplier"] == 1.5 and r["policy"] == "smartstock_per_item_z"),
+                None,
+            )
+            if row_15:
+                vals_15 = [float(x.split(":")[1]) for x in row_15["selected_z"].split(",")]
+                z_15_map = {it.name: v for it, v in zip(items, vals_15)}
+                (m_dir / "order_z_policy.json").write_text(
+                    json.dumps(
+                        {
+                            "margin_multiplier": 1.5,
+                            "selection_window": f"val ({val_start.isoformat()}..{val_end.isoformat()})",
+                            "per_item_z": z_15_map,
+                        },
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+
         # 4c. Per-item & TOTAL_INR Order simulation table (order_simulation.csv at 0.6x)
         order_sim_df = pd.DataFrame(
             _score_inr_costs(test_phys_by_z[best_z_06], f"smartstock_best_z_{best_z_06}", DEFAULT_MARGIN_MULTIPLIER)

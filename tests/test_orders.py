@@ -105,3 +105,56 @@ def test_case3_staple_eggs_and_oil_unit_step_and_zero_clamp():
     )
     assert oil["order_qty"] == 0.0
     assert oil["order_value"] == 0.0
+
+
+def test_live_order_engine_loads_15x_per_item_z_policy(app, world):
+    from datetime import date, timedelta
+    from backend.db import SessionLocal
+    from backend.ml.orders import generate_orders_for_restaurant, load_order_z_policy
+    from backend.models import DailyEntry, Restaurant
+
+    policy = load_order_z_policy()
+    assert policy.get("chicken") == 0.5
+    assert policy.get("fish") == 0.0
+    assert policy.get("tomato") == 1.5
+
+    db = SessionLocal()
+    try:
+        r1 = world["restaurants"]["r1"]
+        chicken_id = world["items"]["r1_chicken"]
+        rest = db.query(Restaurant).filter(Restaurant.id == r1).first()
+        today = date.fromisoformat(world["today"])
+        # Ensure Chicken has varying approved consumption so sigma > 0
+        for offset in range(2, 10):
+            d = today - timedelta(days=offset)
+            cons = 34.0 if offset % 2 == 0 else 38.0
+            db.add(
+                DailyEntry(
+                    restaurant_id=r1,
+                    item_id=chicken_id,
+                    entry_date=d,
+                    opening=4.0,
+                    delivered=40.0,
+                    closing=4.0,
+                    wasted=1.0,
+                    consumption=cons,
+                    status="approved",
+                    entered_by=world["users"]["staff1"],
+                    entered_by_role="staff",
+                    approved_by=world["users"]["mgr1"],
+                )
+            )
+        db.commit()
+
+        preds_tomorrow = today + timedelta(days=1)
+        out = generate_orders_for_restaurant(db, rest, preds_tomorrow)
+        chicken_order = next(o for o in out["orders"] if o["item_id"] == chicken_id)
+        # Verify safety uses z=0.5 (1.5x policy) rather than legacy 0.84 heuristic
+        from backend.ml.forecast import predict_for_restaurant
+
+        p_res = predict_for_restaurant(db, rest, preds_tomorrow, persist=False)
+        sigma = next(p["_sigma"] for p in p_res["predictions"] if p["item_id"] == chicken_id)
+        assert sigma > 0
+        assert chicken_order["safety"] == round(0.5 * sigma, 2)
+    finally:
+        db.close()

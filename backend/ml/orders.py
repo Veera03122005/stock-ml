@@ -3,9 +3,24 @@
 from datetime import date, timedelta
 import json
 import math
+from pathlib import Path
 
+from backend.config import Config
 from backend.ml.forecast import predict_for_restaurant
 from backend.models import DailyEntry, Item, OrderSuggestion, Restaurant
+
+
+def load_order_z_policy(models_dir: Path | None = None) -> dict[str, float]:
+    """Load validation-selected per-item z values (1.5x margin policy) from models_store."""
+    policy_path = (models_dir or Config.MODELS_DIR) / "order_z_policy.json"
+    if not policy_path.is_file():
+        return {}
+    try:
+        raw = json.loads(policy_path.read_text(encoding="utf-8"))
+        per_item = raw.get("per_item_z") or {}
+        return {str(k).strip().lower(): float(v) for k, v in per_item.items()}
+    except Exception:
+        return {}
 
 
 def round_up_unit(value: float, unit: str) -> float:
@@ -117,9 +132,15 @@ def _compute_expired_portion(db, restaurant_id: int, item: Item, for_date: date,
     return max(0.0, latest_closing - recent_delivered)
 
 
-def generate_orders_for_restaurant(db, restaurant: Restaurant, for_date: date) -> dict:
+def generate_orders_for_restaurant(
+    db,
+    restaurant: Restaurant,
+    for_date: date,
+    models_dir: Path | None = None,
+) -> dict:
     """Compute and persist order suggestions for all active items in `restaurant`."""
-    day0_preds = predict_for_restaurant(db, restaurant, for_date, persist=True)
+    z_policy = load_order_z_policy(models_dir)
+    day0_preds = predict_for_restaurant(db, restaurant, for_date, models_dir=models_dir, persist=True)
     items_by_id = {
         it.id: it
         for it in db.query(Item)
@@ -131,7 +152,7 @@ def generate_orders_for_restaurant(db, restaurant: Restaurant, for_date: date) -
     horizon_cache: dict[int, dict] = {0: day0_preds}
     for offset in range(1, max_gap):
         horizon_cache[offset] = predict_for_restaurant(
-            db, restaurant, for_date + timedelta(days=offset), persist=False
+            db, restaurant, for_date + timedelta(days=offset), models_dir=models_dir, persist=False
         )
 
     day_label = for_date.strftime("%A")
@@ -180,6 +201,7 @@ def generate_orders_for_restaurant(db, restaurant: Restaurant, for_date: date) -
             expired_stock=expired,
             model=p["model"],
             context_tags=tags,
+            z_override=z_policy.get(item.name.strip().lower()),
         )
         total_order_value = round(total_order_value + line["order_value"], 2)
 

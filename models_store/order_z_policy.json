@@ -1,0 +1,14 @@
+{
+  "margin_multiplier": 1.5,
+  "selection_window": "val (2026-09-18..2026-10-07)",
+  "per_item_z": {
+    "Chicken": 0.5,
+    "Mutton": 0.5,
+    "Fish": 0.0,
+    "Eggs": 1.28,
+    "Rice": 0.5,
+    "Cooking oil": 1.28,
+    "Onion": 1.28,
+    "Tomato": 1.5
+  }
+}
