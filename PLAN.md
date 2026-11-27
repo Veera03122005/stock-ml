@@ -51,7 +51,7 @@ Put this file in the repo root as `PLAN.md`.
 | Backend | Python 3.11, Flask, Flask-CORS, SQLAlchemy, Alembic (optional), PyJWT, bcrypt |
 | Database | SQLite locally. **Postgres on cloud** (Supabase or Neon free tier) through `DATABASE_URL`, because Render's disk is wiped on restart and owner sign-ups would be lost |
 | ML | pandas, numpy, scikit-learn, xgboost, matplotlib (paper charts) |
-| APIs | Open-Meteo geocoding + forecast + archive (no key), Nager.Date holidays (no key), Gemini (`google-genai`, key from AI Studio) |
+| APIs | Open-Meteo geocoding + forecast + archive (no key), Calendarific holidays (fallback: Python `holidays` package, then `config/festivals_fallback.yaml`), Gemini (`google-genai`, key from AI Studio) |
 | Frontend | React 18 + TypeScript + Vite + Tailwind + Recharts + lucide-react, mobile-first |
 | Mobile | Capacitor 6 → Android debug APK (Android Studio + SDK on the laptop) |
 | Cloud | Render web service (Flask serves the built frontend) + Postgres via `DATABASE_URL` |
@@ -114,8 +114,8 @@ Each line shows a short reason, e.g. "Covers 2 days · Sunday + festival uplift 
 
 ### 4.4 APIs feeding the models
 - When the Owner creates a restaurant, the city is **geocoded** with the Open-Meteo geocoding API, which stores lat/lon/timezone. If several matches come back, the Owner picks one.
-- Weather history (archive API) for training dates, and a 7-day forecast for prediction dates.
-- Holidays from Nager.Date by `country_code` and year. If nothing comes back, use `config/festivals_fallback.yaml` with every row marked `verified: false`.
+- Weather history (archive API) for training dates, and a 7-day forecast (`forecast_days=7`) for prediction dates (no key).
+- Holidays from Calendarific (`CALENDARIFIC_API_KEY` in `.env`, `country=IN` / restaurant `country_code`), falling back to the Python `holidays` package, then `config/festivals_fallback.yaml` with every YAML row marked `verified: false`. Cache everything in `external_cache`.
 
 ### 4.5 Gemini advice
 - Input: JSON of what the app already computed for that restaurant and date (order list, forecasts, predicted waste, weather and holiday flags, items with rising waste).
@@ -215,7 +215,7 @@ Three agents in Antigravity's Agent Manager, each owning its own folders:
 | **C — Frontend & mobile** | `frontend/ mobile/ docs/DEMO.md README.md` | C1 → C2 → C3 → C4 |
 
 ### Phase 1 (Agent A, ~45 min) — scaffold + contract
-Repo layout, Makefile (`setup data train results api web test`), `.env.example`, SQLAlchemy models from Section 3, `/api/health`. **Freeze `docs/API_CONTRACT.md`** with request/response examples for every route in Section 7.
+Repo layout, Makefile (`setup data train results api web test`) and Windows PowerShell scripts in `scripts/` (`setup.ps1`, `data.ps1`, `train.ps1`, `results.ps1`, `test.ps1`), `.env.example`, SQLAlchemy models from Section 3, `/api/health`. **Freeze `docs/API_CONTRACT.md`** with request/response examples for every route in Section 7.
 **Accept:** `make setup` works; tables get created; contract committed. Agents B and C start.
 
 ### Agent A — Data & ML

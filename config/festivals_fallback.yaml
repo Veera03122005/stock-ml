@@ -1,4 +1,56 @@
-# Fallback holiday/festival calendar used when Nager.Date returns no records for a country/year.
-# Every entry used from this file MUST be flagged with verified: false.
-# Format: country_code -> list of {date: YYYY-MM-DD, name: str, type: meat_peak|bakrid|meat_dip|general, verified: false}
-IN: []
+# Fallback festival/holiday calendar used when Calendarific and the Python `holidays`
+# package return no entries for a country/year. Every row MUST carry verified: false.
+IN:
+  - date: "2026-01-26"
+    name: "Republic Day"
+    type: "general"
+    verified: false
+  - date: "2026-03-04"
+    name: "Holi"
+    type: "non_veg_peak"
+    verified: false
+  - date: "2026-03-21"
+    name: "Eid al-Fitr"
+    type: "non_veg_peak"
+    verified: false
+  - date: "2026-05-01"
+    name: "Buddha Purnima"
+    type: "non_veg_dip"
+    verified: false
+  - date: "2026-05-27"
+    name: "Bakrid / Eid al-Adha"
+    type: "non_veg_peak"
+    is_bakrid: true
+    verified: false
+  - date: "2026-08-15"
+    name: "Independence Day"
+    type: "general"
+    verified: false
+  - date: "2026-09-04"
+    name: "Janmashtami"
+    type: "non_veg_dip"
+    verified: false
+  - date: "2026-09-14"
+    name: "Ganesh Chaturthi"
+    type: "non_veg_dip"
+    verified: false
+  - date: "2026-10-02"
+    name: "Gandhi Jayanti"
+    type: "non_veg_dip"
+    verified: false
+  - date: "2026-10-20"
+    name: "Dussehra"
+    type: "non_veg_peak"
+    verified: false
+  - date: "2026-11-08"
+    name: "Diwali"
+    type: "non_veg_peak"
+    verified: false
+  - date: "2026-11-24"
+    name: "Guru Nanak Jayanti"
+    type: "non_veg_dip"
+    verified: false
+  - date: "2026-12-25"
+    name: "Christmas Day"
+    type: "non_veg_peak"
+    verified: false

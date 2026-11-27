@@ -8,6 +8,15 @@ Recorded per `PLAN.md` Section 0 Rule 7.
 3. **Profile password change endpoint (`PATCH /api/me`):** Added `PATCH /api/me` to `docs/API_CONTRACT.md` to support Section 8's "Everyone: Profile/password change" screen cleanly.
 4. **Geocoding disambiguation (`GET /api/geocode`):** Added `GET /api/geocode` to `docs/API_CONTRACT.md` so the Owner UI city-search picker (Section 4.4 & Section 8) can display candidate locations before calling `POST /api/restaurants`, while `POST /api/restaurants` still supports passing `{name, city}` directly for automated clients.
 5. **Staff access to item metadata on Daily Entry:** `GET /api/restaurants/{rid}/items` strictly enforces Section 7 (`Owner, Manager (no cost)`), while `GET /api/restaurants/{rid}/entries?date=...` includes `items_meta` (without `cost_per_unit`) so Staff can render the shared Daily Entry cards and pre-fill yesterday's closing weight.
-6. **Makefile on Windows:** GNU `make` is not installed by default on Windows. The `Makefile` uses portable `$(PYTHON)` one-liners so it runs identically in Linux/macOS/CI/Git-Bash and with Windows `make` ports; on PowerShell without `make`, the exact underlying commands in `Makefile` can be invoked directly or via `make` if installed.
+6. **Makefile on Windows:** GNU `make` is not installed by default on Windows. Added `scripts/setup.ps1`, `scripts/data.ps1`, `scripts/train.ps1`, `scripts/results.ps1`, and `scripts/test.ps1` mirroring the `Makefile` targets.
 7. **Evaluation chart serving:** Added `GET /api/evaluation/charts/<filename>` (Owner-only) to serve PNG charts stored in `results/charts/` referenced by `GET /api/evaluation`.
 8. **Current calendar vs demo dates:** `PLAN.md` Section 5 fixes the synthetic demo window at `2026-05-01` → `2026-11-16` (200 days). Since today's date (`2026-11-27`) is after `2026-11-16`, archive weather covers those 200 days cleanly.
+
+## Spec Update — Holidays, Weather & Holiday-Type Mapping (A1)
+9. **Holiday provider chain:** Holidays are fetched from Calendarific (`CALENDARIFIC_API_KEY`, `country=IN` or restaurant `country_code`), falling back to the Python `holidays` library, and then merged/supplemented with `config/festivals_fallback.yaml` (all YAML rows marked `verified: false`). Results are cached in `external_cache`.
+10. **Holiday-type mapping (`non_veg_peak` / `non_veg_dip` / `general`):**
+    Each holiday name is deterministically classified into one of three non-veg kitchen demand types (plus `none` on non-holidays):
+    - `non_veg_peak` (Section 5 meat peak ×1.4; Bakrid/Eid al-Adha mutton ×1.8): Eid al-Fitr / Ramzan Eid / Id-ul-Fitr, Bakrid / Eid al-Adha / Eid-ul-Zuha, Christmas, New Year's Eve / New Year's Day, Diwali / Deepavali, Dussehra / Vijayadashami, Holi, Pongal / Makar Sankranti, Onam, Baisakhi.
+    - `non_veg_dip` (Section 5 meat dip ×0.6): Maha Shivaratri, Janmashtami / Krishna Janmashtami, Ganesh Chaturthi, Good Friday, Buddha Purnima, Mahavir Jayanti, Guru Nanak Jayanti, Ram Navami, Navratri / Shravan fasting days, Gandhi Jayanti (dry/veg observance).
+    - `general` (Section 5 general uplift ×1.15): Independence Day, Republic Day, regional bank/public holidays not matching peak/dip keywords.
+    - `bakrid_flag`: explicit boolean flag when the holiday name matches Bakrid / Eid al-Adha / Id-ul-Zuha so Mutton receives its ×1.8 multiplier in the synthetic generator.

@@ -42,6 +42,7 @@ class Config:
     DEMO_STAFF_PASSWORD: str = os.getenv("DEMO_STAFF_PASSWORD", "DemoStaff123!")
 
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    CALENDARIFIC_API_KEY: str = os.getenv("CALENDARIFIC_API_KEY", "")
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "*")
 
     MODELS_DIR: Path = BASE_DIR / "models_store"
