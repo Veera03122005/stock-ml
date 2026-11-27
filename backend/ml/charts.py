@@ -72,9 +72,15 @@ def plot_wape_by_model(forecast_df: pd.DataFrame, out_dir: Path) -> Path:
 
 def plot_cold_start_curve(cold_df: pd.DataFrame, out_dir: Path) -> Path:
     _style()
-    fig, ax = plt.subplots(figsize=(7.0, 4.0))
-    for model_name, color, marker in [("ma7", "#0284c7", "s"), ("xgb_pooled", "#059669", "o")]:
+    fig, ax = plt.subplots(figsize=(7.2, 4.1))
+    for model_name, color, marker in [
+        ("seasonal_naive", "#64748b", "^"),
+        ("ma7", "#0284c7", "s"),
+        ("xgb_pooled", "#059669", "o"),
+    ]:
         sub = cold_df[cold_df["model"] == model_name].sort_values("history_days")
+        if sub.empty:
+            continue
         ax.plot(
             sub["history_days"],
             sub["inr_weighted_wape"] * 100.0,
@@ -84,9 +90,9 @@ def plot_cold_start_curve(cold_df: pd.DataFrame, out_dir: Path) -> Path:
             color=color,
         )
     ax.set_xticks([14, 30, 60])
-    ax.set_xlabel("Available Restaurant History (days)")
+    ax.set_xlabel("New Restaurant History Length (days, seed=7 shifted regime)")
     ax.set_ylabel("INR-Weighted WAPE (%)")
-    ax.set_title("Cold-Start Curve: Pooled XGBoost Transfer vs 7-Day Moving Average")
+    ax.set_title("Cold-Start Transfer (Seed-7 Restaurant): Pooled XGBoost vs Baselines")
     ax.legend(frameon=False)
     fig.tight_layout()
     out_path = out_dir / "cold_start_curve.png"
@@ -120,20 +126,20 @@ def plot_waste_vs_stockouts_by_policy(order_sim_df: pd.DataFrame, out_dir: Path)
     agg = order_sim_df[order_sim_df["item"] == "TOTAL_INR"].copy()
     policies = agg["policy"].tolist()
 
-    fig, axes = plt.subplots(1, 2, figsize=(9.0, 4.0))
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 4.2))
     x = np.arange(len(policies))
 
-    axes[0].bar(x, agg["waste_cost"], width=0.35, label="Waste Cost (INR)", color="#d97706")
-    axes[0].bar(x, agg["stockout_cost"], width=0.35, bottom=agg["waste_cost"], label="Stockout Cost (INR)", color="#dc2626")
+    axes[0].bar(x, agg["waste_cost"], width=0.4, label="Waste Cost (INR)", color="#d97706")
+    axes[0].bar(x, agg["stockout_cost"], width=0.4, bottom=agg["waste_cost"], label="Stockout Cost (INR)", color="#dc2626")
     axes[0].set_xticks(x)
-    axes[0].set_xticklabels(policies, rotation=12, ha="right")
+    axes[0].set_xticklabels(policies, rotation=15, ha="right", fontsize=8)
     axes[0].set_title("Total Cost Breakdown (40-Day Test)")
     axes[0].set_ylabel("INR")
     axes[0].legend(frameon=False)
 
     axes[1].bar(x, agg["stockout_days"], width=0.45, color="#0284c7")
     axes[1].set_xticks(x)
-    axes[1].set_xticklabels(policies, rotation=12, ha="right")
+    axes[1].set_xticklabels(policies, rotation=15, ha="right", fontsize=8)
     axes[1].set_title("Total Stockout Item-Days (40-Day Test)")
     axes[1].set_ylabel("Stockout Item-Days")
 
@@ -184,6 +190,40 @@ def plot_order_tradeoff(tradeoff_df: pd.DataFrame, out_dir: Path) -> Path:
     ax.legend(frameon=False)
     fig.tight_layout()
     out_path = out_dir / "order_tradeoff.png"
+    fig.savefig(out_path, dpi=DPI)
+    plt.close(fig)
+    return out_path
+
+
+def plot_order_sensitivity(sens_df: pd.DataFrame, out_dir: Path) -> Path:
+    _style()
+    fig, ax = plt.subplots(figsize=(8.0, 4.4))
+    styles = [
+        ("smartstock_global_z", "SmartStock (val-opt global z)", "#059669", "o", "-"),
+        ("smartstock_per_item_z", "SmartStock (val-opt per-item z)", "#0284c7", "d", "-"),
+        ("smartstock_heuristic_z", "SmartStock (heuristic z=0.84/1.28)", "#d97706", "s", "--"),
+        ("last_week_avg_baseline", "Baseline (last week's avg)", "#dc2626", "X", ":"),
+    ]
+    for policy, label, color, marker, ls in styles:
+        sub = sens_df[sens_df["policy"] == policy].sort_values("margin_multiplier")
+        if sub.empty:
+            continue
+        ax.plot(
+            sub["margin_multiplier"],
+            sub["test_total_cost"],
+            marker=marker,
+            linestyle=ls,
+            linewidth=2.0,
+            color=color,
+            label=label,
+        )
+    ax.set_xticks([0.6, 1.0, 1.5, 2.0, 2.5])
+    ax.set_xlabel("Stockout Lost-Margin Multiplier (x cost_per_unit)")
+    ax.set_ylabel("40-Day Test Total Cost (INR)")
+    ax.set_title("Margin Sensitivity: Total Cost vs Stockout Margin Multiplier")
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    out_path = out_dir / "order_sensitivity.png"
     fig.savefig(out_path, dpi=DPI)
     plt.close(fig)
     return out_path

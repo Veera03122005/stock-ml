@@ -33,3 +33,6 @@ Recorded per `PLAN.md` Section 0 Rule 7.
     - `waste_cost` (₹) = `waste_qty × cost_per_unit`.
     - `stockout_cost` (₹) = `short_qty × (cost_per_unit × 0.60)`, assuming an average 60% lost gross margin relative to ingredient cost per unmet unit.
 15. **Cross-item aggregation units:** `forecast_metrics.csv`, `waste_metrics.csv`, and `robustness.csv` avoid mixed-unit (`kg + L + pcs`) MAE/RMSE sums and instead report per-item metrics alongside `MACRO_AVG` (mean of per-item WAPE) and `INR_WEIGHTED` (`Σ cost_per_unit·|y - ŷ| / Σ cost_per_unit·|y|`).
+16. **Dish-based margin sensitivity & real cold-start window (`backend/ml/evaluate.py`):**
+    - Margin sensitivity sweeps `stockout_cost = short_qty × cost_per_unit × M` for `M ∈ {0.6, 1.0, 1.5, 2.0, 2.5}` (representing dish gross-margin ratios relative to ingredient cost), selecting `z` (both global and per-item) strictly on the 20-day validation window (`2026-09-18..2026-10-07`).
+    - Real cold-start (`cold_start.csv`) trains `xgb_pooled` strictly on the `seed=42` demo restaurant and evaluates with zero retraining on the independent `seed=7` (`±20%` factor shift) restaurant using only its first `14`, `30`, or `60` days before walking forward 40 days (`[K, K+39]`), compared against `ma7` and `seasonal_naive` on the exact same days.
