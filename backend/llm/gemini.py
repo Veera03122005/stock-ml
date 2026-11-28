@@ -2,12 +2,13 @@
 
 import json
 import os
+import re
 from typing import Any
 
 from backend.config import Config
 
 SYSTEM_PROMPT = (
-    "You advise a restaurant manager. Use only numbers in the JSON. "
+    "You advise a restaurant manager. Use only numbers from the JSON; include item names and units. "
     "Don't compute or predict anything new. "
     "4 short bullets: what to order, what to prep less, why (weather or holiday), one waste tip."
 )
@@ -137,7 +138,7 @@ def _parse_bullets(raw_text: str) -> list[str]:
     lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
     bullets = []
     for ln in lines:
-        cleaned = ln.lstrip("-*•0123456789. ").strip()
+        cleaned = re.sub(r"^(?:[-*•]+|\d+[.)])\s*", "", ln).strip()
         if cleaned:
             bullets.append(cleaned)
     return bullets[:4]
@@ -146,20 +147,24 @@ def _parse_bullets(raw_text: str) -> list[str]:
 def generate_advice(context: dict, api_key: str | None = None) -> dict:
     """Generate 4 concise manager bullets via Gemini, falling back to deterministic template."""
     safe_context = _strip_costs_recursive(context)
-    key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", Config.GEMINI_API_KEY)).strip()
+    key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
 
     if key:
         try:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=key)
+            client = genai.Client(
+                api_key=key,
+                http_options=types.HttpOptions(api_version="v1beta", timeout=30000),
+            )
             resp = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model="gemini-3-flash-preview",
                 contents=json.dumps(safe_context),
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_PROMPT,
                     temperature=0.2,
+                    thinking_config=types.ThinkingConfig(thinking_budget=256),
                 ),
             )
             raw_text = (getattr(resp, "text", None) or "").strip()
