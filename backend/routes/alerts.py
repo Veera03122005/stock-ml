@@ -1,0 +1,388 @@
+"""Operational alerts routes and rule evaluator (Addendum F3)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+import json
+from zoneinfo import ZoneInfo
+
+from flask import Blueprint, g, jsonify, request
+from sqlalchemy import func
+
+from backend.auth.access import (
+    error_response,
+    redact_costs,
+    require_restaurant_access,
+    require_role,
+)
+from backend.ml.forecast import predict_for_restaurant
+from backend.models import AlertDismissal, DailyEntry, ExternalCache, Item, Prediction
+
+alerts_bp = Blueprint("alerts", __name__)
+
+SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def _today_in_tz(tz_name: str) -> date:
+    try:
+        return datetime.now(ZoneInfo(tz_name)).date()
+    except Exception:
+        return datetime.now(timezone.utc).date()
+
+
+def _db_fingerprint(db, rid: int) -> str:
+    entry_count, max_upd = (
+        db.query(func.count(DailyEntry.id), func.max(DailyEntry.updated_at))
+        .filter(DailyEntry.restaurant_id == rid)
+        .first()
+    )
+    item_count = (
+        db.query(func.count(Item.id))
+        .filter(Item.restaurant_id == rid, Item.is_active.is_(True))
+        .scalar()
+        or 0
+    )
+    pred_count = (
+        db.query(func.count(Prediction.id))
+        .filter(Prediction.restaurant_id == rid)
+        .scalar()
+        or 0
+    )
+    upd_s = max_upd.isoformat() if max_upd else "none"
+    return f"{entry_count}:{item_count}:{pred_count}:{upd_s}"
+
+
+def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
+    rid = restaurant.id
+    items = (
+        db.query(Item)
+        .filter(Item.restaurant_id == rid, Item.is_active.is_(True))
+        .order_by(Item.id.asc())
+        .all()
+    )
+    if not items:
+        return []
+
+    yesterday = target_date - timedelta(days=1)
+    lookback_start = target_date - timedelta(days=15)
+    entries = (
+        db.query(DailyEntry)
+        .filter(
+            DailyEntry.restaurant_id == rid,
+            DailyEntry.entry_date >= lookback_start,
+            DailyEntry.entry_date <= target_date,
+        )
+        .all()
+    )
+    by_item_date: dict[tuple[int, date], DailyEntry] = {
+        (e.item_id, e.entry_date): e for e in entries
+    }
+
+    forecast_payload = predict_for_restaurant(db=db, restaurant=restaurant, target_date=target_date)
+    preds_by_item = {int(p["item_id"]): p for p in forecast_payload.get("predictions", [])}
+
+    alerts: list[dict] = []
+    missing_yesterday_names: list[str] = []
+
+    for it in items:
+        y_entry = by_item_date.get((it.id, yesterday))
+        t_entry = by_item_date.get((it.id, target_date))
+
+        if y_entry is None:
+            missing_yesterday_names.append(it.name)
+
+        prev_closing = 0.0 if it.shelf_life_days <= 1 else (float(y_entry.closing) if y_entry else 0.0)
+        today_delivered = float(t_entry.delivered) if t_entry else 0.0
+        usable_stock = round(max(0.0, prev_closing + today_delivered), 2)
+
+        # Rule 6: opening_mismatch (>5% difference between today's opening and yesterday's closing)
+        if t_entry is not None and y_entry is not None and float(y_entry.closing) > 0:
+            y_close = float(y_entry.closing)
+            t_open = float(t_entry.opening)
+            if abs(t_open - y_close) / y_close > 0.05:
+                pct = round(abs(t_open - y_close) / y_close * 100, 1)
+                alerts.append(
+                    {
+                        "key": f"opening_mismatch:{it.id}",
+                        "type": "opening_mismatch",
+                        "severity": "low",
+                        "item_id": it.id,
+                        "title": f"Opening mismatch for {it.name}",
+                        "detail": f"Today's opening ({t_open} {it.unit}) differs from yesterday's closing ({y_close} {it.unit}) by {pct}%.",
+                        "action_hint": "Verify today's opening stock",
+                        "target_route": "/entry",
+                    }
+                )
+
+        # Forecast-based rules: stockout_risk & shortfall_after_delivery
+        pred = preds_by_item.get(it.id) or {}
+        raw_fc = pred.get("predicted_consumption")
+        if raw_fc is not None and float(raw_fc) > 0:
+            fc_today = float(raw_fc)
+            if usable_stock < 0.60 * fc_today:
+                shortfall = max(0.0, fc_today - usable_stock)
+                alerts.append(
+                    {
+                        "key": f"stockout_risk:{it.id}",
+                        "type": "stockout_risk",
+                        "severity": "high",
+                        "item_id": it.id,
+                        "title": f"Low usable stock for {it.name}",
+                        "detail": f"Usable stock ({usable_stock} {it.unit}) is below 60% of today's forecast ({round(fc_today, 1)} {it.unit}).",
+                        "action_hint": "Order or move stock now",
+                        "target_route": "/orders",
+                        "cost_impact": round(shortfall * float(it.cost_per_unit), 2),
+                    }
+                )
+
+            if it.delivery_gap_days > 1:
+                gap_forecast = round(fc_today * int(it.delivery_gap_days), 2)
+                if usable_stock < gap_forecast:
+                    gap_shortfall = max(0.0, gap_forecast - usable_stock)
+                    alerts.append(
+                        {
+                            "key": f"shortfall_after_delivery:{it.id}",
+                            "type": "shortfall_after_delivery",
+                            "severity": "high",
+                            "item_id": it.id,
+                            "title": f"Delivery gap shortfall for {it.name}",
+                            "detail": (
+                                f"Next delivery is {it.delivery_gap_days} days away; current stock + delivery "
+                                f"({usable_stock} {it.unit}) is below {it.delivery_gap_days}-day forecast ({gap_forecast} {it.unit})."
+                            ),
+                            "action_hint": "Review order cover days",
+                            "target_route": "/orders",
+                            "cost_impact": round(gap_shortfall * float(it.cost_per_unit), 2),
+                        }
+                    )
+
+        # Rule 3: waste_trend (last 7 days vs prior 7 days >= +30% ratio)
+        recent_end = target_date if t_entry is not None else yesterday
+        recent_rows = [
+            by_item_date[(it.id, recent_end - timedelta(days=d))]
+            for d in range(7)
+            if (it.id, recent_end - timedelta(days=d)) in by_item_date
+        ]
+        prior_rows = [
+            by_item_date[(it.id, recent_end - timedelta(days=7 + d))]
+            for d in range(7)
+            if (it.id, recent_end - timedelta(days=7 + d)) in by_item_date
+        ]
+        if len(recent_rows) >= 7 and len(prior_rows) >= 1:
+            rec_cons = sum(float(r.consumption) for r in recent_rows)
+            rec_waste = sum(float(r.wasted) for r in recent_rows)
+            pri_cons = sum(float(r.consumption) for r in prior_rows)
+            pri_waste = sum(float(r.wasted) for r in prior_rows)
+            rec_denom = rec_cons + rec_waste
+            pri_denom = pri_cons + pri_waste
+            if rec_denom > 0 and pri_denom > 0:
+                rec_ratio = rec_waste / rec_denom
+                pri_ratio = pri_waste / pri_denom
+                if pri_ratio > 0 and rec_ratio >= 1.30 * pri_ratio:
+                    pct_inc = round(((rec_ratio - pri_ratio) / pri_ratio) * 100)
+                    alerts.append(
+                        {
+                            "key": f"waste_trend:{it.id}",
+                            "type": "waste_trend",
+                            "severity": "medium",
+                            "item_id": it.id,
+                            "title": f"Rising waste on {it.name}",
+                            "detail": (
+                                f"7-day waste ratio is {round(rec_ratio * 100, 1)}% vs {round(pri_ratio * 100, 1)}% "
+                                f"the week before (+{pct_inc}%)."
+                            ),
+                            "action_hint": "Trim prep quantity",
+                            "target_route": "/orders",
+                            "cost_impact": round(rec_waste * float(it.cost_per_unit), 2),
+                        }
+                    )
+
+    # Rule 4: missing_entry for yesterday
+    if missing_yesterday_names:
+        sample = ", ".join(missing_yesterday_names[:3])
+        extra = f" (+{len(missing_yesterday_names) - 3} more)" if len(missing_yesterday_names) > 3 else ""
+        alerts.append(
+            {
+                "key": "missing_entry",
+                "type": "missing_entry",
+                "severity": "medium",
+                "item_id": None,
+                "title": "Missing yesterday's stock entry",
+                "detail": f"No entry recorded on {yesterday.isoformat()} for: {sample}{extra}.",
+                "action_hint": "Complete daily entry",
+                "target_route": "/entry",
+            }
+        )
+
+    # Rule 5: pending_approvals older than 1 day
+    cutoff_old = target_date - timedelta(days=1)
+    stale_pending = (
+        db.query(func.count(DailyEntry.id))
+        .filter(
+            DailyEntry.restaurant_id == rid,
+            DailyEntry.status == "submitted",
+            DailyEntry.entry_date < cutoff_old,
+        )
+        .scalar()
+        or 0
+    )
+    if stale_pending > 0:
+        alerts.append(
+            {
+                "key": "pending_approvals",
+                "type": "pending_approvals",
+                "severity": "medium",
+                "item_id": None,
+                "title": f"{stale_pending} old pending approvals",
+                "detail": f"{stale_pending} submitted stock entries before {cutoff_old.isoformat()} are still waiting approval.",
+                "action_hint": "Review and approve entries",
+                "target_route": "/approvals",
+            }
+        )
+
+    # Rule 7: forecast_drift (7-day restaurant WAPE > 15%)
+    wape_days_start = target_date - timedelta(days=7)
+    wape_entries = (
+        db.query(DailyEntry)
+        .filter(
+            DailyEntry.restaurant_id == rid,
+            DailyEntry.entry_date >= wape_days_start,
+            DailyEntry.entry_date < target_date,
+        )
+        .all()
+    )
+    stored_preds = {
+        (p.item_id, p.target_date): float(p.value)
+        for p in db.query(Prediction)
+        .filter(
+            Prediction.restaurant_id == rid,
+            Prediction.kind == "consumption",
+            Prediction.target_date >= wape_days_start,
+            Prediction.target_date < target_date,
+            Prediction.value.isnot(None),
+        )
+        .all()
+    }
+    if wape_entries and stored_preds:
+        abs_err = 0.0
+        actual_sum = 0.0
+        matched = 0
+        for e in wape_entries:
+            pv = stored_preds.get((e.item_id, e.entry_date))
+            if pv is not None:
+                abs_err += abs(pv - float(e.consumption))
+                actual_sum += max(0.0, float(e.consumption))
+                matched += 1
+        if matched > 0 and actual_sum > 0:
+            wape = abs_err / actual_sum
+            if wape > 0.15:
+                alerts.append(
+                    {
+                        "key": "forecast_drift",
+                        "type": "forecast_drift",
+                        "severity": "low",
+                        "item_id": None,
+                        "title": "Predictions less reliable this week",
+                        "detail": f"7-day forecast-vs-actual WAPE is {round(wape * 100, 1)}% (> 15%).",
+                        "action_hint": "Check recent entries & predictions",
+                        "target_route": "/predictions",
+                    }
+                )
+
+    alerts.sort(key=lambda a: (SEVERITY_ORDER.get(a["severity"], 9), a["key"]))
+    return alerts
+
+
+def get_or_compute_alerts(db, restaurant, target_date: date) -> list[dict]:
+    cache_key = f"alerts:{restaurant.id}:{target_date.isoformat()}"
+    fp = _db_fingerprint(db, restaurant.id)
+    cached = db.query(ExternalCache).filter(ExternalCache.key == cache_key).first()
+    if cached:
+        try:
+            blob = json.loads(cached.payload_json)
+            if blob.get("fp") == fp and isinstance(blob.get("alerts"), list):
+                return blob["alerts"]
+        except Exception:
+            pass
+
+    computed = _evaluate_alerts(db, restaurant, target_date)
+    payload_str = json.dumps({"fp": fp, "alerts": computed})
+    if cached:
+        cached.payload_json = payload_str
+        cached.fetched_at = datetime.now(timezone.utc)
+    else:
+        db.add(ExternalCache(key=cache_key, payload_json=payload_str, fetched_at=datetime.now(timezone.utc)))
+    db.commit()
+    return computed
+
+
+@alerts_bp.get("/api/restaurants/<int:rid>/alerts")
+@require_role("owner", "manager")
+@require_restaurant_access("rid")
+def list_alerts(rid: int):
+    date_str = request.args.get("date")
+    if date_str:
+        try:
+            target_date = date.fromisoformat(date_str.strip())
+        except ValueError:
+            return error_response("VALIDATION_ERROR", "Invalid 'date' (YYYY-MM-DD).", 400)
+    else:
+        target_date = _today_in_tz(g.restaurant.timezone)
+
+    all_alerts = get_or_compute_alerts(g.db, g.restaurant, target_date)
+    dismissed_keys = {
+        row.alert_key
+        for row in g.db.query(AlertDismissal)
+        .filter(
+            AlertDismissal.user_id == g.current_user.id,
+            AlertDismissal.restaurant_id == rid,
+            AlertDismissal.dismissed_for_date == target_date,
+        )
+        .all()
+    }
+    visible = [dict(a) for a in all_alerts if a["key"] not in dismissed_keys]
+    payload = {
+        "restaurant_id": rid,
+        "date": target_date.isoformat(),
+        "count": len(visible),
+        "alerts": visible,
+    }
+    return jsonify(redact_costs(payload, g.current_user.role)), 200
+
+
+@alerts_bp.post("/api/restaurants/<int:rid>/alerts/<path:key>/dismiss")
+@require_role("owner", "manager")
+@require_restaurant_access("rid")
+def dismiss_alert(rid: int, key: str):
+    date_str = request.args.get("date") or (request.get_json(silent=True) or {}).get("date")
+    if date_str:
+        try:
+            target_date = date.fromisoformat(str(date_str).strip())
+        except ValueError:
+            return error_response("VALIDATION_ERROR", "Invalid 'date' (YYYY-MM-DD).", 400)
+    else:
+        target_date = _today_in_tz(g.restaurant.timezone)
+
+    clean_key = key.strip()[:120]
+    existing = (
+        g.db.query(AlertDismissal)
+        .filter(
+            AlertDismissal.user_id == g.current_user.id,
+            AlertDismissal.restaurant_id == rid,
+            AlertDismissal.alert_key == clean_key,
+            AlertDismissal.dismissed_for_date == target_date,
+        )
+        .first()
+    )
+    if not existing:
+        g.db.add(
+            AlertDismissal(
+                user_id=g.current_user.id,
+                restaurant_id=rid,
+                alert_key=clean_key,
+                dismissed_for_date=target_date,
+            )
+        )
+        g.db.commit()
+
+    return jsonify({"dismissed": True, "alert_key": clean_key, "date": target_date.isoformat()}), 200

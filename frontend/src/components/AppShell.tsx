@@ -1,7 +1,8 @@
-import React, { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
+  Bell,
   CheckSquare,
   ClipboardList,
   FileSpreadsheet,
@@ -17,6 +18,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type { Role } from "../types";
 
@@ -36,6 +38,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/approvals", label: "Approvals", icon: <CheckSquare className="w-4 h-4" />, roles: ["owner", "manager"], bottom: true },
   { to: "/predictions", label: "Predictions", icon: <Sparkles className="w-4 h-4" />, roles: ["owner", "manager"], bottom: true },
   { to: "/orders", label: "Order List", icon: <ShoppingCart className="w-4 h-4" />, roles: ["owner", "manager"], bottom: true },
+  { to: "/alerts", label: "Alerts", icon: <Bell className="w-4 h-4" />, roles: ["owner", "manager"] },
   { to: "/items", label: "Items", icon: <Package className="w-4 h-4" />, roles: ["owner"] },
   { to: "/people", label: "People", icon: <Users className="w-4 h-4" />, roles: ["owner", "manager"] },
   { to: "/restaurants", label: "Restaurants", icon: <Store className="w-4 h-4" />, roles: ["owner"] },
@@ -47,7 +50,25 @@ const NAV_ITEMS: NavItem[] = [
 export function AppShell() {
   const { user, restaurants, selectedRid, setSelectedRid, selectedRestaurant, logout, mockMode } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [alertCount, setAlertCount] = useState(0);
   const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!user || user.role === "staff" || !selectedRid) {
+      setAlertCount(0);
+      return;
+    }
+    const fetchCount = () => {
+      api
+        .getAlerts(selectedRid)
+        .then((res) => setAlertCount(res.count))
+        .catch(() => setAlertCount(0));
+    };
+    fetchCount();
+    window.addEventListener("smartstock:alerts-updated", fetchCount);
+    return () => window.removeEventListener("smartstock:alerts-updated", fetchCount);
+  }, [user, selectedRid, location.pathname]);
 
   if (!user) return null;
 
@@ -101,6 +122,21 @@ export function AppShell() {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {user.role !== "staff" && (
+                <NavLink
+                  to="/alerts"
+                  title="Alerts"
+                  aria-label="Alerts"
+                  className="relative p-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+                >
+                  <Bell className="w-4 h-4" />
+                  {alertCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                      {alertCount > 9 ? "9+" : alertCount}
+                    </span>
+                  )}
+                </NavLink>
+              )}
               <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${roleBadgeColor}`}>
                 {user.role}
               </span>

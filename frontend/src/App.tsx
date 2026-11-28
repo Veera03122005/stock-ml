@@ -2,6 +2,7 @@ import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { AlertsPage } from "./pages/AlertsPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { DailyEntryPage } from "./pages/DailyEntryPage";
 import { EvaluationPage } from "./pages/EvaluationPage";
@@ -109,6 +110,14 @@ export function App() {
               element={
                 <RoleRoute roles={["owner", "manager"]}>
                   <OrdersPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/alerts"
+              element={
+                <RoleRoute roles={["owner", "manager"]}>
+                  <AlertsPage />
                 </RoleRoute>
               }
             />

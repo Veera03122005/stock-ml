@@ -259,3 +259,22 @@ export interface PrepPlanResponse {
   holiday: { is_holiday: boolean; name: string | null; type: string; verified: boolean; days_to_next_holiday: number | null };
   items: PrepPlanItem[];
 }
+
+export interface AlertItem {
+  key: string;
+  type: string;
+  severity: "high" | "medium" | "low";
+  item_id: number | null;
+  title: string;
+  detail: string;
+  action_hint: string;
+  target_route: string;
+  cost_impact?: number;
+}
+
+export interface AlertsResponse {
+  restaurant_id: number;
+  date: string;
+  count: number;
+  alerts: AlertItem[];
+}

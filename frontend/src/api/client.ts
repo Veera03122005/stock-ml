@@ -1,5 +1,6 @@
 import { getDefaultApiBaseUrl, getPref, setPref } from "../lib/storage";
 import type {
+  AlertsResponse,
   AuditLogItem,
   DailyEntry,
   EvaluationResponse,
@@ -417,5 +418,18 @@ export const api = {
 
   async getPrepPlan(rid: number, date?: string): Promise<PrepPlanResponse> {
     return request(`/api/restaurants/${rid}/prep-plan${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+  },
+
+  async getAlerts(rid: number, date?: string): Promise<AlertsResponse> {
+    const res = await request<AlertsResponse>(
+      `/api/restaurants/${rid}/alerts${date ? `?date=${encodeURIComponent(date)}` : ""}`,
+    );
+    return memUseMocks ? stripCosts(res, mockRole) : res;
+  },
+
+  async dismissAlert(rid: number, key: string, date?: string): Promise<{ dismissed: boolean; alert_key: string; date: string }> {
+    return request(`/api/restaurants/${rid}/alerts/${encodeURIComponent(key)}/dismiss${date ? `?date=${encodeURIComponent(date)}` : ""}`, {
+      method: "POST",
+    });
   },
 };

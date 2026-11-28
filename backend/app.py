@@ -10,6 +10,7 @@ from backend.config import BASE_DIR, Config, validate_production_config
 from backend.db import SessionLocal, check_db_health, configure_db, init_db
 from backend.models import User
 from backend.routes.auth import auth_bp
+from backend.routes.alerts import alerts_bp
 from backend.routes.entries import entries_bp
 from backend.routes.imports import imports_bp
 from backend.routes.insights import insights_bp
@@ -63,6 +64,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         seed_if_empty()
 
     app.register_blueprint(auth_bp)
+    app.register_blueprint(alerts_bp)
     app.register_blueprint(restaurants_bp)
     app.register_blueprint(items_bp)
     app.register_blueprint(users_bp)
