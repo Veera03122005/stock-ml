@@ -192,3 +192,47 @@ export interface EvaluationResponse {
   charts: Array<{ name: string; title: string; url: string }>;
   results_markdown: string;
 }
+
+export interface ImportRowPreview {
+  row_index: number;
+  date: string;
+  raw_item: string;
+  item_id: number | null;
+  matched_item_name: string | null;
+  match_score: number;
+  unit: string | null;
+  opening: number | null;
+  delivered: number;
+  closing: number | null;
+  wasted: number;
+  consumption: number | null;
+  ai_extracted: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface ImportPreviewResponse {
+  import: {
+    id: number;
+    restaurant_id: number;
+    filename: string;
+    file_type: string;
+    status: string;
+    created_at: string | null;
+    rows: ImportRowPreview[];
+    summary: {
+      total: number;
+      valid: number;
+      with_errors: number;
+    };
+  };
+}
+
+export interface ImportCommitResponse {
+  import_id: number;
+  status: string;
+  saved_count: number;
+  skipped_count: number;
+  skipped: Array<{ row_index: number; error: string }>;
+  warnings: Array<{ row_index?: number; item_id: number; code: string; message: string }>;
+}

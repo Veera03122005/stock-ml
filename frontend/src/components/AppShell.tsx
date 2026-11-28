@@ -4,6 +4,7 @@ import {
   BarChart3,
   CheckSquare,
   ClipboardList,
+  FileSpreadsheet,
   FlaskConical,
   History,
   LogOut,
@@ -30,6 +31,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: "/overview", label: "Overview", icon: <BarChart3 className="w-4 h-4" />, roles: ["owner"], bottom: true },
   { to: "/entry", label: "Today's Entry", icon: <ClipboardList className="w-4 h-4" />, roles: ["owner", "manager", "staff"], bottom: true },
+  { to: "/imports", label: "Import Sheet", icon: <FileSpreadsheet className="w-4 h-4" />, roles: ["owner", "manager", "staff"] },
   { to: "/my-entries", label: "My Entries", icon: <History className="w-4 h-4" />, roles: ["staff"], bottom: true },
   { to: "/approvals", label: "Approvals", icon: <CheckSquare className="w-4 h-4" />, roles: ["owner", "manager"], bottom: true },
   { to: "/predictions", label: "Predictions", icon: <Sparkles className="w-4 h-4" />, roles: ["owner", "manager"], bottom: true },

@@ -1,6 +1,7 @@
 """Pytest configuration with isolated per-test SQLite databases and offline mocks."""
 
 import pytest
+import socket
 
 from backend.app import create_app
 from backend.config import Config
@@ -35,6 +36,16 @@ def mock_external_network(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(Config, "CALENDARIFIC_API_KEY", "")
     monkeypatch.setattr(Config, "GEMINI_API_KEY", "")
+
+    real_connect = socket.socket.connect
+
+    def _offline_guard(self, address):
+        host = address[0] if isinstance(address, tuple) and address else ""
+        if host and host not in ("127.0.0.1", "localhost", "::1"):
+            raise RuntimeError(f"Offline test blocked external socket connect to {address!r}")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", _offline_guard)
 
 
 @pytest.fixture()

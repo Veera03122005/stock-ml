@@ -4,6 +4,9 @@ import type {
   DailyEntry,
   EvaluationResponse,
   GeocodeCandidate,
+  ImportCommitResponse,
+  ImportPreviewResponse,
+  ImportRowPreview,
   InsightsResponse,
   Item,
   ItemMeta,
@@ -118,7 +121,7 @@ function mockRoleFromEmail(email: string): Role {
 
 function stripCosts<T>(obj: T, role: Role): T {
   if (role === "owner") return obj;
-  const forbidden = new Set(["cost_per_unit", "order_value", "total_order_value", "food_cost", "waste_cost", "total_cost"]);
+  const forbidden = new Set(["cost_per_unit", "order_value", "total_order_value", "food_cost", "waste_cost", "total_cost", "cost_impact"]);
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === "object") {
@@ -367,5 +370,47 @@ export const api = {
   async getEvaluation(): Promise<EvaluationResponse> {
     if (memUseMocks) return MOCK_EVALUATION;
     return request("/api/evaluation");
+  },
+
+  async downloadImportTemplate(rid: number): Promise<void> {
+    if (memUseMocks) return;
+    const headers: Record<string, string> = {};
+    if (memToken) headers.Authorization = `Bearer ${memToken}`;
+    const resp = await fetch(`${memBaseUrl}/api/restaurants/${rid}/imports/template`, { headers });
+    if (!resp.ok) throw new ApiError(resp.status, "HTTP_ERROR", `Template download failed (${resp.status})`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `smartstock_template_rid_${rid}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async uploadImportSheet(rid: number, file: File): Promise<ImportPreviewResponse> {
+    const form = new FormData();
+    form.append("file", file);
+    const headers: Record<string, string> = {};
+    if (memToken) headers.Authorization = `Bearer ${memToken}`;
+    const resp = await fetch(`${memBaseUrl}/api/restaurants/${rid}/imports`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const err = data?.error || {};
+      throw new ApiError(resp.status, err.code || "HTTP_ERROR", err.message || `Upload failed (${resp.status})`, err.details || {});
+    }
+    return data as ImportPreviewResponse;
+  },
+
+  async commitImportSheet(rid: number, importId: number, rows: ImportRowPreview[]): Promise<ImportCommitResponse> {
+    return request(`/api/restaurants/${rid}/imports/${importId}/commit`, {
+      method: "POST",
+      body: JSON.stringify({ rows }),
+    });
   },
 };

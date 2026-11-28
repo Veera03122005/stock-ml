@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Save } from "lucide-react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, Save } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type { DailyEntry, EntryWarning, ItemMeta } from "../types";
@@ -117,12 +118,21 @@ export function DailyEntryPage() {
           <h1 className="text-lg font-bold text-slate-900">Daily Stock Entry</h1>
           <p className="text-xs text-slate-500">Enter closing weights &amp; waste; consumption calculates live.</p>
         </div>
-        <input
-          type="date"
-          value={entryDate}
-          onChange={(e) => setEntryDate(e.target.value)}
-          className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-medium bg-white"
-        />
+        <div className="flex items-center gap-1.5">
+          <Link
+            to="/imports"
+            className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Upload sheet
+          </Link>
+          <input
+            type="date"
+            value={entryDate}
+            onChange={(e) => setEntryDate(e.target.value)}
+            className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-medium bg-white"
+          />
+        </div>
       </div>
 
       {error && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{error}</div>}

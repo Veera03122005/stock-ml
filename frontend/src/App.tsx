@@ -6,6 +6,7 @@ import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { DailyEntryPage } from "./pages/DailyEntryPage";
 import { EvaluationPage } from "./pages/EvaluationPage";
 import { HistoryPage } from "./pages/HistoryPage";
+import { ImportPage } from "./pages/ImportPage";
 import { ItemsPage } from "./pages/ItemsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MyEntriesPage } from "./pages/MyEntriesPage";
@@ -68,6 +69,14 @@ export function App() {
               element={
                 <RoleRoute roles={["owner", "manager", "staff"]}>
                   <DailyEntryPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/imports"
+              element={
+                <RoleRoute roles={["owner", "manager", "staff"]}>
+                  <ImportPage />
                 </RoleRoute>
               }
             />

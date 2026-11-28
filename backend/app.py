@@ -11,6 +11,7 @@ from backend.db import SessionLocal, check_db_health, configure_db, init_db
 from backend.models import User
 from backend.routes.auth import auth_bp
 from backend.routes.entries import entries_bp
+from backend.routes.imports import imports_bp
 from backend.routes.insights import insights_bp
 from backend.routes.items import items_bp
 from backend.routes.orders import orders_bp
@@ -65,6 +66,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(items_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(entries_bp)
+    app.register_blueprint(imports_bp)
     app.register_blueprint(predictions_bp)
     app.register_blueprint(orders_bp)
     app.register_blueprint(insights_bp)
