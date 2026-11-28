@@ -72,8 +72,9 @@ export function ImportPage() {
       setImportId(res.import.id);
       setFilename(res.import.filename);
       setRows(res.import.rows);
-      if (res.items && res.items.length > 0) {
-        setItems(res.items);
+      const previewItems = res.items?.length ? res.items : res.import.items || [];
+      if (previewItems.length > 0) {
+        setItems(previewItems);
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not parse uploaded file.");

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, ClipboardList, FileSpreadsheet, Lock, Save } from "lucide-react";
+import { AlertTriangle, ClipboardList, FileSpreadsheet, Lock, Save } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { ActionButton } from "../components/ActionButton";
 import { Badge } from "../components/Badge";
@@ -46,7 +46,6 @@ export function DailyEntryPage() {
   const [saveTick, setSaveTick] = useState(0);
   const [shakeTick, setShakeTick] = useState(0);
   const [serverWarnings, setServerWarnings] = useState<EntryWarning[]>([]);
-  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const enter = useFirstEnter(!loading && rows.length > 0);
 
@@ -129,12 +128,11 @@ export function DailyEntryPage() {
       return;
     }
     setError(null);
-    setMessage(null);
     setServerWarnings([]);
 
     const editable = rows.filter((r) => r.status !== "approved");
     if (editable.length === 0) {
-      setMessage("All items for this date are already approved.");
+      showToast("All items for this date are already approved.", "info");
       return;
     }
 
@@ -184,7 +182,6 @@ export function DailyEntryPage() {
       const res = await api.saveEntries(selectedRid, entryDate, payload);
       setServerWarnings(res.warnings || []);
       const okMsg = `Saved ${res.entries.length} item entries for ${entryDate}.`;
-      setMessage(okMsg);
       setSaveTick((k) => k + 1);
       showToast(okMsg, "ok");
       await loadDay();
@@ -218,7 +215,11 @@ export function DailyEntryPage() {
           <input
             type="date"
             value={entryDate}
-            onChange={(e) => setEntryDate(e.target.value)}
+            onChange={(e) => {
+              setError(null);
+              setServerWarnings([]);
+              setEntryDate(e.target.value);
+            }}
             className="ss-input min-h-[38px] px-2.5 py-1 text-xs font-medium"
           />
         </div>
@@ -235,12 +236,6 @@ export function DailyEntryPage() {
         <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-3 flex items-center gap-2 ss-shake">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
-        </div>
-      )}
-      {message && (
-        <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-3 flex items-center gap-2 ss-slide-in">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{message}</span>
         </div>
       )}
       {serverWarnings.length > 0 && (

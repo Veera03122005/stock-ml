@@ -140,7 +140,11 @@ def test_staff_past_date_flagged_and_not_saved_on_commit(client, world):
         content_type="multipart/form-data",
     )
     assert prev.status_code == 201
-    imp = prev.get_json()["import"]
+    prev_body = prev.get_json()
+    assert len(prev_body["items"]) >= 1
+    assert "cost_per_unit" not in str(prev_body["items"])
+    imp = prev_body["import"]
+    assert len(imp["items"]) == len(prev_body["items"])
     assert any("today" in e.lower() for e in imp["rows"][0]["errors"])
 
     commit = client.post(

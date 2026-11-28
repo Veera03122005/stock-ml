@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from flask import Blueprint, g, jsonify, request
 
 from backend.auth.access import error_response, require_restaurant_access, require_role
-from backend.llm.gemini import ADVICE_LABEL, build_advice_payload, generate_advice
+from backend.llm.gemini import ADVICE_LABEL, TEMPLATE_ADVICE_LABEL, build_advice_payload, generate_advice
 from backend.models import Insight
 from backend.routes.orders import compute_restaurant_orders, format_orders_payload
 from backend.routes.predictions import compute_restaurant_predictions, format_predictions_payload
@@ -49,12 +49,13 @@ def get_insights(rid: int):
         .first()
     )
     if cached:
+        cached_label = TEMPLATE_ADVICE_LABEL if cached.source == "template" else ADVICE_LABEL
         return (
             jsonify(
                 {
                     "restaurant_id": rid,
                     "for_date": for_date.isoformat(),
-                    "label": ADVICE_LABEL,
+                    "label": cached_label,
                     "source": cached.source,
                     "text": cached.text,
                     "bullets": _bullets_from_text(cached.text),
@@ -73,14 +74,13 @@ def get_insights(rid: int):
     if all_not_enough:
         days_so_far = min(7, max((int(p.get("approved_days") or 0) for p in preds), default=0))
         warmup_msg = (
-            f"SmartStock needs 7 days of approved entries before it can advise. "
-            f"{days_so_far} of 7 days so far."
+            f"Not enough history yet: SmartStock needs 7 days of approved entries ({days_so_far} of 7)"
         )
         advice = {
             "source": "template",
             "text": f"- {warmup_msg}",
             "bullets": [warmup_msg],
-            "label": ADVICE_LABEL,
+            "label": TEMPLATE_ADVICE_LABEL,
         }
     else:
         orders_data = format_orders_payload(compute_restaurant_orders(g.db, g.restaurant, for_date))

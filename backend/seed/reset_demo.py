@@ -10,6 +10,7 @@ from backend.config import Config
 from backend.db import SessionLocal
 from backend.models import (
     AlertDismissal,
+    AuditLog,
     DailyEntry,
     ExternalCache,
     ImportJob,
@@ -22,14 +23,47 @@ from backend.models import (
     Supplier,
     User,
 )
-from backend.seed.demo import seed_demo
+from backend.seed.demo import _purge_restaurant, seed_demo
 from backend.seed.topup import topup_demo_entries
+
+ALLOWED_DEMO_RESTAURANT_NAMES = {"Demo Non-Veg Kitchen", "Owner B Empty Kitchen"}
 
 
 def reset_demo_db() -> dict:
-    """Restore Demo Non-Veg Kitchen cleanly up to yesterday and pre-warm operational caches."""
+    """Restore Demo Non-Veg Kitchen cleanly up to yesterday, remove non-demo accounts/data, and pre-warm caches."""
     seed_summary = seed_demo(skip_if_exists=False)
     rid = int(seed_summary["demo_restaurant_id"])
+
+    seed_emails = {
+        Config.DEMO_OWNER_EMAIL.lower(),
+        Config.DEMO_MANAGER_EMAIL.lower(),
+        Config.DEMO_STAFF1_EMAIL.lower(),
+        Config.DEMO_STAFF2_EMAIL.lower(),
+        "owner.b@smartstock.app",
+    }
+
+    db_clean = SessionLocal()
+    try:
+        extra_restaurants = db_clean.query(Restaurant).all()
+        for r in extra_restaurants:
+            owner_email = r.owner.email.lower() if r.owner else ""
+            if owner_email not in seed_emails or r.name not in ALLOWED_DEMO_RESTAURANT_NAMES:
+                _purge_restaurant(db_clean, r.id)
+
+        non_seed_user_ids = [
+            u.id for u in db_clean.query(User).all() if u.email.lower() not in seed_emails
+        ]
+        if non_seed_user_ids:
+            db_clean.query(AuditLog).filter(AuditLog.user_id.in_(non_seed_user_ids)).delete(
+                synchronize_session=False
+            )
+            db_clean.query(AlertDismissal).filter(AlertDismissal.user_id.in_(non_seed_user_ids)).delete(
+                synchronize_session=False
+            )
+            db_clean.query(User).filter(User.id.in_(non_seed_user_ids)).delete(synchronize_session=False)
+        db_clean.commit()
+    finally:
+        db_clean.close()
 
     topup_summary = topup_demo_entries()
 
@@ -38,11 +72,14 @@ def reset_demo_db() -> dict:
         db.query(PurchaseOrder).filter(PurchaseOrder.restaurant_id == rid).delete(synchronize_session=False)
         db.query(ImportJob).filter(ImportJob.restaurant_id == rid).delete(synchronize_session=False)
         db.query(AlertDismissal).filter(AlertDismissal.restaurant_id == rid).delete(synchronize_session=False)
+        db.query(AuditLog).filter(AuditLog.restaurant_id == rid).delete(synchronize_session=False)
         db.query(Insight).filter(Insight.restaurant_id == rid).delete(synchronize_session=False)
         db.query(Prediction).filter(Prediction.restaurant_id == rid).delete(synchronize_session=False)
         db.query(OrderSuggestion).filter(OrderSuggestion.restaurant_id == rid).delete(synchronize_session=False)
         db.query(ExternalCache).filter(
-            (ExternalCache.key.like(f"alerts:{rid}:%")) | (ExternalCache.key.like(f"prep:{rid}:%"))
+            (ExternalCache.key.like(f"alerts:{rid}:%"))
+            | (ExternalCache.key.like(f"prep:{rid}:%"))
+            | (ExternalCache.key.like(f"po_idem:{rid}:%"))
         ).delete(synchronize_session=False)
         db.commit()
 
@@ -71,6 +108,10 @@ def reset_demo_db() -> dict:
             s.name: [it.name for it in items if it.supplier_id == s.id]
             for s in suppliers
         }
+        remaining_users = [
+            {"id": u.id, "name": u.name, "email": u.email, "role": u.role}
+            for u in db.query(User).order_by(User.id.asc()).all()
+        ]
     finally:
         db.close()
 
@@ -113,6 +154,7 @@ def reset_demo_db() -> dict:
         "insights_source": insights_r.get_json().get("source"),
         "alerts_count": alerts_body["count"],
         "alerts": alerts_body["alerts"],
+        "remaining_users": remaining_users,
     }
 
 
@@ -121,6 +163,9 @@ if __name__ == "__main__":
     print(f"Demo reset complete (rid={summary['restaurant_id']}, today={summary['today']}, tomorrow={summary['tomorrow']})")
     print(f"Pending approvals: {summary['pending_approvals']} (today entries: {summary['today_entries']})")
     print(f"Insights source: {summary['insights_source']}")
+    print(f"Remaining users ({len(summary['remaining_users'])}):")
+    for u in summary["remaining_users"]:
+        print(f"  - {u['email']} ({u['role']}, id={u['id']}, name={u['name']})")
     print("Suppliers:")
     for s_name, s_items in summary["suppliers"].items():
         print(f"  - {s_name}: {', '.join(s_items)}")

@@ -20,7 +20,6 @@ export function RestaurantsPage() {
   const [createTick, setCreateTick] = useState(0);
   const [shakeTick, setShakeTick] = useState(0);
   const [err, setErr] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
   const enter = useFirstEnter(true);
 
   const handleSearchCity = async () => {
@@ -42,17 +41,38 @@ export function RestaurantsPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr(null);
-    setMsg(null);
+    if (candidates.length > 1 && !picked) {
+      setErr("Multiple locations matched. Please select one below before creating.");
+      setShakeTick((k) => k + 1);
+      return;
+    }
     setCreating(true);
     try {
-      const payload = picked
+      let chosen = picked;
+      if (!chosen && cityQuery.trim()) {
+        const geo = await api.geocode(cityQuery.trim());
+        if (geo.results.length > 1) {
+          setCandidates(geo.results);
+          setPicked(null);
+          setErr("Multiple locations matched. Please select one below before creating.");
+          setShakeTick((k) => k + 1);
+          setCreating(false);
+          return;
+        }
+        if (geo.results.length === 1) {
+          chosen = geo.results[0];
+          setCandidates(geo.results);
+          setPicked(chosen);
+        }
+      }
+      const payload = chosen
         ? {
             name: name.trim(),
-            city: picked.name,
-            country_code: picked.country_code,
-            lat: picked.lat,
-            lon: picked.lon,
-            timezone: picked.timezone,
+            city: chosen.name,
+            country_code: chosen.country_code,
+            lat: chosen.lat,
+            lon: chosen.lon,
+            timezone: chosen.timezone,
           }
         : { name: name.trim(), city: cityQuery.trim() };
 
@@ -63,7 +83,6 @@ export function RestaurantsPage() {
       setCityQuery("");
       setCandidates([]);
       setPicked(null);
-      setMsg(`Created ${res.restaurant.name}.`);
       setCreateTick((k) => k + 1);
       showToast(`Created ${res.restaurant.name}`, "ok");
     } catch (e) {
@@ -98,7 +117,12 @@ export function RestaurantsPage() {
             required
             placeholder="City (e.g. Hyderabad)"
             value={cityQuery}
-            onChange={(e) => setCityQuery(e.target.value)}
+            onChange={(e) => {
+              setCityQuery(e.target.value);
+              setCandidates([]);
+              setPicked(null);
+              setErr(null);
+            }}
             className="ss-input flex-1"
           />
           <ActionButton
@@ -137,7 +161,6 @@ export function RestaurantsPage() {
           </div>
         )}
 
-        {msg && <div className="text-xs text-ok">{msg}</div>}
         {err && <div className="text-xs text-bad ss-shake">{err}</div>}
 
         <ActionButton

@@ -15,6 +15,7 @@ SYSTEM_PROMPT = (
 )
 
 ADVICE_LABEL = "AI advice (Gemini) — based on SmartStock's predictions"
+TEMPLATE_ADVICE_LABEL = "SmartStock advice"
 
 
 def _sanitize_advice_data(obj: Any) -> Any:
@@ -187,7 +188,8 @@ def _template_bullets(context: dict) -> list[str]:
     if is_hol and hol_name:
         reasons.append(f"Holiday impact: {hol_name} ({hol_type})")
     elif days_next is not None:
-        reasons.append(f"Next holiday in {days_next} days")
+        n_days = int(days_next)
+        reasons.append(f"Next holiday in {n_days} day{'s' if n_days != 1 else ''}")
 
     t_max = weather.get("max temperature (°C)", weather.get("temp_max"))
     rain_mm = weather.get("rain (mm)", weather.get("precipitation", 0))
@@ -265,7 +267,7 @@ def generate_advice(context: dict, api_key: str | None = None) -> dict:
         "source": "template",
         "text": "\n".join(f"- {b}" for b in bullets),
         "bullets": bullets,
-        "label": ADVICE_LABEL,
+        "label": TEMPLATE_ADVICE_LABEL,
     }
 
 

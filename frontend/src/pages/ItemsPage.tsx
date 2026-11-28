@@ -33,7 +33,6 @@ export function ItemsPage() {
   const [addingItem, setAddingItem] = useState(false);
   const [addSupTick, setAddSupTick] = useState(0);
   const [addItemTick, setAddItemTick] = useState(0);
-  const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const enter = useFirstEnter(!loading);
 
@@ -65,7 +64,6 @@ export function ItemsPage() {
     e.preventDefault();
     if (!selectedRid || !supName.trim()) return;
     setErr(null);
-    setMsg(null);
     setAddingSup(true);
     try {
       await api.createSupplier(selectedRid, {
@@ -74,7 +72,6 @@ export function ItemsPage() {
       });
       setSupName("");
       setSupPhone("");
-      setMsg("Supplier added.");
       setAddSupTick((k) => k + 1);
       showToast("Supplier added", "ok");
       await load();
@@ -91,13 +88,11 @@ export function ItemsPage() {
     setEditSupPhone(s.whatsapp_phone || s.phone || "");
     setEditSupNotes(s.notes || "");
     setErr(null);
-    setMsg(null);
   };
 
   const handleSaveSupplier = async (sid: number) => {
     if (!selectedRid || !editSupName.trim()) return;
     setErr(null);
-    setMsg(null);
     setSavingSup(true);
     try {
       const cleanedPhone = editSupPhone.trim();
@@ -108,7 +103,6 @@ export function ItemsPage() {
         notes: editSupNotes.trim() || null,
       });
       setEditingSupId(null);
-      setMsg("Supplier updated.");
       showToast("Supplier updated", "ok");
       await load();
     } catch (error) {
@@ -122,7 +116,6 @@ export function ItemsPage() {
     e.preventDefault();
     if (!selectedRid) return;
     setErr(null);
-    setMsg(null);
     setAddingItem(true);
     try {
       await api.createItem(selectedRid, {
@@ -135,7 +128,6 @@ export function ItemsPage() {
       });
       setName("");
       setSupplierId("");
-      setMsg("Item added.");
       setAddItemTick((k) => k + 1);
       showToast("Item added", "ok");
       await load();
@@ -356,7 +348,6 @@ export function ItemsPage() {
           </label>
         </div>
 
-        {msg && <div className="text-xs text-ok">{msg}</div>}
         {err && <div className="text-xs text-bad ss-shake">{err}</div>}
 
         <ActionButton

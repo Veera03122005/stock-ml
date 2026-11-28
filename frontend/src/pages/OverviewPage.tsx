@@ -128,9 +128,20 @@ export function OverviewPage() {
                   <CountUp value={wastePct} format={(v) => `${v.toFixed(1)}%`} />
                 </div>
               </div>
-              <div style={enter.cardStyle(3)} className={`ss-card bg-warn-bg border-warn/25 ${enter.cardClass}`}>
-                <div className="ss-label text-warn">Pending Approvals</div>
-                <div className="ss-key-number text-warn mt-1">
+              <div
+                style={enter.cardStyle(3)}
+                className={`ss-card ${
+                  summary.pending_approvals_count > 0 ? "bg-warn-bg border-warn/25" : ""
+                } ${enter.cardClass}`}
+              >
+                <div className={`ss-label ${summary.pending_approvals_count > 0 ? "text-warn" : ""}`}>
+                  Pending Approvals
+                </div>
+                <div
+                  className={`ss-key-number mt-1 ${
+                    summary.pending_approvals_count > 0 ? "text-warn" : "text-text"
+                  }`}
+                >
                   <CountUp value={summary.pending_approvals_count} />
                 </div>
               </div>
@@ -232,9 +243,10 @@ export function OverviewPage() {
                 <div className="space-y-1.5">
                   {audit.map((a) => (
                     <div key={a.id} className="text-[11px] border-b border-line/60 pb-1.5">
-                      <div className="font-semibold text-text">{a.action}</div>
+                      <div className="font-semibold text-text">{a.label || a.action}</div>
                       <div className="text-muted">
-                        {a.entity} #{a.entity_id ?? "-"} · {a.at?.slice(0, 19).replace("T", " ")}
+                        {a.user_name ? `${a.user_name} · ` : ""}
+                        {a.at?.slice(0, 19).replace("T", " ")}
                       </div>
                     </div>
                   ))}

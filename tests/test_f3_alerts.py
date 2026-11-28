@@ -168,6 +168,28 @@ def test_all_alert_rules_trigger_on_fixtures_and_quiet_on_clean(client, world, m
     for a in mgr_r1.get_json()["alerts"]:
         assert "cost_impact" not in a
 
+    # Give r1 a backdated entry so stale pending approval / missing_entry exists on r1 for dismissal test
+    db = SessionLocal()
+    try:
+        db.add(
+            DailyEntry(
+                restaurant_id=r1,
+                item_id=world["items"]["r1_chicken"],
+                entry_date=today - timedelta(days=3),
+                opening=4.0,
+                delivered=20.0,
+                closing=4.0,
+                wasted=0.0,
+                consumption=20.0,
+                status="submitted",
+                entered_by=world["users"]["staff1"],
+                entered_by_role="staff",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
     # Dismiss test: add a second owner user / or compare owner_a dismissal against mgr1 on r1
     r1_alerts_before = client.get(f"/api/restaurants/{r1}/alerts?date={today.isoformat()}", headers=owner_h).get_json()["alerts"]
     assert len(r1_alerts_before) >= 1
@@ -296,3 +318,98 @@ def test_delivery_not_entered_next_delivery_date_and_cache_invalidation(client, 
 
     after_short = client.get(f"/api/restaurants/{rid}/alerts", headers=owner_h).get_json()["alerts"]
     assert any(a["type"] == "shortfall_after_delivery" and a["item_id"] == ri_id for a in after_short)
+
+
+def test_shortfall_severity_thresholds_and_creation_date_missing_entry(client, world, monkeypatch):
+    owner_h = auth_header(world["tokens"]["owner_a"])
+    cr = client.post(
+        "/api/restaurants",
+        headers=owner_h,
+        json={
+            "name": "Fresh Start Kitchen",
+            "city": "Hyderabad",
+            "country_code": "IN",
+            "lat": 17.38,
+            "lon": 78.45,
+            "timezone": "Asia/Kolkata",
+        },
+    )
+    assert cr.status_code == 201
+    rid = cr.get_json()["restaurant"]["id"]
+    ri_id = client.post(
+        f"/api/restaurants/{rid}/items",
+        headers=owner_h,
+        json={"name": "Dal", "unit": "kg", "shelf_life_days": 30, "delivery_gap_days": 4, "cost_per_unit": 90.0},
+    ).get_json()["item"]["id"]
+
+    # Brand-new restaurant/item created today must NOT raise missing_entry for yesterday
+    new_alerts = client.get(f"/api/restaurants/{rid}/alerts", headers=owner_h).get_json()["alerts"]
+    assert not any(a["type"] == "missing_entry" for a in new_alerts)
+
+    today = _today_ist()
+    db = SessionLocal()
+    try:
+        # Delivered 2 days ago (gap=4 -> next delivery today+2 => 2 days until next)
+        for off in range(1, 5):
+            d = today - timedelta(days=off)
+            db.add(
+                DailyEntry(
+                    restaurant_id=rid,
+                    item_id=ri_id,
+                    entry_date=d,
+                    opening=100.0,
+                    delivered=100.0 if off == 2 else 0.0,
+                    closing=98.0,
+                    wasted=0.0,
+                    consumption=50.0,
+                    status="approved",
+                    entered_by=1,
+                    entered_by_role="owner",
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(
+        alerts_mod,
+        "predict_for_restaurant",
+        lambda db, restaurant, target_date, **kw: {
+            "predictions": [
+                {"item_id": ri_id, "item_name": "Dal", "unit": "kg", "shelf_life_days": 30, "model": "ma7", "predicted_consumption": 50.0, "predicted_waste": 0.0}
+            ]
+        },
+    )
+
+    # 1) <3% gap: usable 98 vs 100 (2% gap) -> ignored
+    a1 = client.get(f"/api/restaurants/{rid}/alerts?date={today.isoformat()}", headers=owner_h).get_json()["alerts"]
+    assert not any(a["type"] == "shortfall_after_delivery" for a in a1)
+
+    # 2) 3-10% gap: usable 94 vs 100 (6% gap) -> medium severity
+    db = SessionLocal()
+    try:
+        yest = db.query(DailyEntry).filter(
+            DailyEntry.restaurant_id == rid, DailyEntry.item_id == ri_id, DailyEntry.entry_date == today - timedelta(days=1)
+        ).first()
+        yest.closing = 94.0
+        db.commit()
+    finally:
+        db.close()
+    a2 = client.get(f"/api/restaurants/{rid}/alerts?date={today.isoformat()}", headers=owner_h).get_json()["alerts"]
+    sf2 = next(a for a in a2 if a["type"] == "shortfall_after_delivery")
+    assert sf2["severity"] == "medium"
+
+    # 3) >10% gap: usable 80 vs 100 (20% gap) -> high severity, unit rounded without ".0"
+    db = SessionLocal()
+    try:
+        yest = db.query(DailyEntry).filter(
+            DailyEntry.restaurant_id == rid, DailyEntry.item_id == ri_id, DailyEntry.entry_date == today - timedelta(days=1)
+        ).first()
+        yest.closing = 80.0
+        db.commit()
+    finally:
+        db.close()
+    a3 = client.get(f"/api/restaurants/{rid}/alerts?date={today.isoformat()}", headers=owner_h).get_json()["alerts"]
+    sf3 = next(a for a in a3 if a["type"] == "shortfall_after_delivery")
+    assert sf3["severity"] == "high"
+    assert "80 kg" in sf3["detail"] and "100 kg" in sf3["detail"]

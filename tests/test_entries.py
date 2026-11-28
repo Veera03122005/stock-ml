@@ -199,7 +199,12 @@ def test_daily_entry_saves_and_staff_edits_write_audit_logs_and_return_today(cli
     audit_resp = client.get(f"/api/restaurants/{r1}/audit", headers=mgr_h)
     assert audit_resp.status_code == 200
     logs = audit_resp.get_json()["logs"]
-    assert any(l["action"] == "entries_saved" and l["entity"] == "daily_entries" for l in logs)
+    saved_logs = [l for l in logs if l["action"] == "entries_saved" and l["entity"] == "daily_entries"]
+    assert len(saved_logs) >= 1
+    assert saved_logs[0]["label"].startswith("Stock entries saved")
+    assert saved_logs[0]["user_name"]
     updated_logs = [l for l in logs if l["action"] == "entry_updated" and l["entity_id"] == entry_id]
     assert len(updated_logs) >= 1
+    assert updated_logs[0]["label"].startswith("Stock entry updated")
+    assert updated_logs[0]["user_name"]
     assert updated_logs[0]["detail"]["changes"]["closing"] == {"old": 4.0, "new": 3.0}

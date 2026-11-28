@@ -18,11 +18,33 @@ from backend.auth.access import (
 )
 from backend.ml.forecast import predict_for_restaurant
 from backend.ml.units import format_qty
-from backend.models import AlertDismissal, DailyEntry, ExternalCache, Insight, Item, Prediction
+from backend.models import AlertDismissal, AuditLog, DailyEntry, ExternalCache, Insight, Item, Prediction
 
 alerts_bp = Blueprint("alerts", __name__)
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def _shortfall_severity(shortfall: float, demand: float) -> str | None:
+    """Map shortfall gap percentage to severity (<3% ignore, 3-10% medium, >10% high)."""
+    if demand <= 0 or shortfall <= 0:
+        return None
+    gap_pct = shortfall / demand
+    if gap_pct < 0.03:
+        return None
+    if gap_pct <= 0.10:
+        return "medium"
+    return "high"
+
+
+def _dt_to_local_date(dt_val: datetime | None, tz_name: str, fallback: date) -> date:
+    if dt_val is None:
+        return fallback
+    aware = dt_val if dt_val.tzinfo else dt_val.replace(tzinfo=timezone.utc)
+    try:
+        return aware.astimezone(ZoneInfo(tz_name)).date()
+    except Exception:
+        return aware.date()
 
 
 def invalidate_operational_caches(db, restaurant_id: int) -> None:
@@ -126,11 +148,39 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
     missing_yesterday_names: list[str] = []
     delivery_not_entered_items: list[str] = []
 
+    earliest_entry_by_item = {
+        item_id: min_dt
+        for item_id, min_dt in db.query(DailyEntry.item_id, func.min(DailyEntry.entry_date))
+        .filter(DailyEntry.restaurant_id == rid)
+        .group_by(DailyEntry.item_id)
+        .all()
+        if min_dt is not None
+    }
+    item_created_at_map = {
+        int(log.entity_id): _dt_to_local_date(log.at, restaurant.timezone, target_date)
+        for log in db.query(AuditLog)
+        .filter(
+            AuditLog.restaurant_id == rid,
+            AuditLog.entity == "items",
+            AuditLog.action == "item_created",
+            AuditLog.entity_id.isnot(None),
+        )
+        .all()
+    }
+    rest_created_date = _dt_to_local_date(getattr(restaurant, "created_at", None), restaurant.timezone, target_date)
+    rest_earliest_entry = min(earliest_entry_by_item.values()) if earliest_entry_by_item else None
+    rest_effective_start = min(rest_created_date, rest_earliest_entry) if rest_earliest_entry else rest_created_date
+
     for it in items:
         y_entry = by_item_date.get((it.id, yesterday))
         t_entry = by_item_date.get((it.id, target_date))
 
-        if y_entry is None:
+        item_created_date = item_created_at_map.get(it.id, rest_created_date)
+        item_earliest_entry = earliest_entry_by_item.get(it.id)
+        item_effective_start = (
+            min(item_created_date, item_earliest_entry) if item_earliest_entry else item_created_date
+        )
+        if y_entry is None and yesterday >= rest_effective_start and yesterday >= item_effective_start:
             missing_yesterday_names.append(it.name)
 
         prev_closing = 0.0 if it.shelf_life_days <= 1 else (float(y_entry.closing) if y_entry else 0.0)
@@ -157,7 +207,10 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                         "severity": "low",
                         "item_id": it.id,
                         "title": f"Opening mismatch for {it.name}",
-                        "detail": f"Today's opening ({t_open} {it.unit}) differs from yesterday's closing ({y_close} {it.unit}) by {pct}%.",
+                        "detail": (
+                            f"Today's opening ({format_qty(t_open, it.unit)} {it.unit}) differs from "
+                            f"yesterday's closing ({format_qty(y_close, it.unit)} {it.unit}) by {pct}%."
+                        ),
                         "action_hint": "Verify today's opening stock",
                         "target_route": "/entry",
                     }
@@ -172,19 +225,24 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                 delivery_not_entered_items.append(it.name)
             elif usable_stock < 0.60 * fc_today:
                 shortfall = max(0.0, fc_today - usable_stock)
-                alerts.append(
-                    {
-                        "key": f"stockout_risk:{it.id}",
-                        "type": "stockout_risk",
-                        "severity": "high",
-                        "item_id": it.id,
-                        "title": f"Low usable stock for {it.name}",
-                        "detail": f"Usable stock ({usable_stock} {it.unit}) is below 60% of today's forecast ({round(fc_today, 1)} {it.unit}).",
-                        "action_hint": "Order or move stock now",
-                        "target_route": "/orders",
-                        "cost_impact": round(shortfall * float(it.cost_per_unit), 2),
-                    }
-                )
+                sev = _shortfall_severity(shortfall, fc_today)
+                if sev is not None:
+                    alerts.append(
+                        {
+                            "key": f"stockout_risk:{it.id}",
+                            "type": "stockout_risk",
+                            "severity": sev,
+                            "item_id": it.id,
+                            "title": f"Low usable stock for {it.name}",
+                            "detail": (
+                                f"Usable stock ({format_qty(usable_stock, it.unit)} {it.unit}) is below 60% "
+                                f"of today's forecast ({format_qty(fc_today, it.unit)} {it.unit})."
+                            ),
+                            "action_hint": "Order or move stock now",
+                            "target_route": "/orders",
+                            "cost_impact": round(shortfall * float(it.cost_per_unit), 2),
+                        }
+                    )
 
             if gap > 1:
                 effective_last_deliv = (
@@ -202,22 +260,26 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                     )
                     if usable_stock < gap_forecast:
                         gap_shortfall = max(0.0, gap_forecast - usable_stock)
-                        alerts.append(
-                            {
-                                "key": f"shortfall_after_delivery:{it.id}",
-                                "type": "shortfall_after_delivery",
-                                "severity": "high",
-                                "item_id": it.id,
-                                "title": f"Delivery gap shortfall for {it.name}",
-                                "detail": (
-                                    f"Next delivery is scheduled for {next_delivery_date.isoformat()} ({days_until_next} days away); "
-                                    f"current stock + delivery ({usable_stock} {it.unit}) is below forecast ({gap_forecast} {it.unit})."
-                                ),
-                                "action_hint": "Review order cover days",
-                                "target_route": "/orders",
-                                "cost_impact": round(gap_shortfall * float(it.cost_per_unit), 2),
-                            }
-                        )
+                        gap_sev = _shortfall_severity(gap_shortfall, gap_forecast)
+                        if gap_sev is not None:
+                            alerts.append(
+                                {
+                                    "key": f"shortfall_after_delivery:{it.id}",
+                                    "type": "shortfall_after_delivery",
+                                    "severity": gap_sev,
+                                    "item_id": it.id,
+                                    "title": f"Delivery gap shortfall for {it.name}",
+                                    "detail": (
+                                        f"Next delivery is scheduled for {next_delivery_date.isoformat()} "
+                                        f"({days_until_next} day{'s' if days_until_next != 1 else ''} away); "
+                                        f"current stock + delivery ({format_qty(usable_stock, it.unit)} {it.unit}) is below "
+                                        f"forecast ({format_qty(gap_forecast, it.unit)} {it.unit})."
+                                    ),
+                                    "action_hint": "Review order cover days",
+                                    "target_route": "/orders",
+                                    "cost_impact": round(gap_shortfall * float(it.cost_per_unit), 2),
+                                }
+                            )
 
         # Rule 3: waste_trend (last 7 days vs prior 7 days >= +30% ratio)
         recent_end = target_date if t_entry is not None else yesterday

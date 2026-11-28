@@ -177,8 +177,10 @@ export interface ReportSummaryResponse {
 export interface AuditLogItem {
   id: number;
   user_id: number | null;
+  user_name?: string | null;
   restaurant_id: number | null;
   action: string;
+  label?: string;
   entity: string;
   entity_id: number | null;
   detail: Record<string, unknown>;
@@ -235,6 +237,7 @@ export interface ImportPreviewResponse {
       valid: number;
       with_errors: number;
     };
+    items?: ImportItemOption[];
   };
   items?: ImportItemOption[];
 }

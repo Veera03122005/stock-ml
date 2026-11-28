@@ -21,7 +21,6 @@ export function PeoplePage() {
   const [creating, setCreating] = useState(false);
   const [addTick, setAddTick] = useState(0);
   const [shakeTick, setShakeTick] = useState(0);
-  const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const enter = useFirstEnter(!loading);
 
@@ -51,7 +50,6 @@ export function PeoplePage() {
     e.preventDefault();
     if (!selectedRid) return;
     setErr(null);
-    setMsg(null);
     setCreating(true);
     try {
       await api.createUser(selectedRid, {
@@ -63,7 +61,6 @@ export function PeoplePage() {
       setName("");
       setEmail("");
       setPassword("");
-      setMsg("User added to restaurant.");
       setAddTick((k) => k + 1);
       showToast("Team member added", "ok");
       await load();
@@ -132,7 +129,6 @@ export function PeoplePage() {
           )}
         </div>
 
-        {msg && <div className="text-xs text-ok">{msg}</div>}
         {err && <div className="text-xs text-bad ss-shake">{err}</div>}
 
         <ActionButton

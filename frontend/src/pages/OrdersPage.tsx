@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { CheckCircle2, Copy, MessageCircle, Send, ShoppingCart, Sparkles, Truck } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Copy, MessageCircle, Send, ShoppingCart, Sparkles, Truck } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { ActionButton } from "../components/ActionButton";
 import { Badge } from "../components/Badge";
@@ -33,10 +33,11 @@ export function OrdersPage() {
   const [groups, setGroups] = useState<OrderMessageGroup[]>([]);
   const [history, setHistory] = useState<PurchaseOrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [insightsLoading, setInsightsLoading] = useState(true);
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [sentTicks, setSentTicks] = useState<Record<string, number>>({});
-  const [sentBanner, setSentBanner] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const pendingIdemKeysRef = useRef<Record<string, string>>({});
 
   const enter = useFirstEnter(Boolean(ordersData && !loading));
 
@@ -49,18 +50,15 @@ export function OrdersPage() {
     setLoading(true);
     setErr(null);
     setOrdersData(null);
-    setInsights(null);
     setGroups([]);
     Promise.all([
       api.getOrders(selectedRid, forDate),
-      api.getInsights(selectedRid, forDate),
       api.getOrderMessages(selectedRid, forDate),
       api.listPurchaseOrders(selectedRid),
     ])
-      .then(([o, ins, msgs, pos]) => {
+      .then(([o, msgs, pos]) => {
         if (cancelled) return;
         setOrdersData(o);
-        setInsights(ins);
         setGroups(msgs.groups);
         setHistory(pos.purchase_orders);
       })
@@ -69,6 +67,30 @@ export function OrdersPage() {
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRid, forDate]);
+
+  useEffect(() => {
+    if (!selectedRid) {
+      setInsightsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setInsightsLoading(true);
+    setInsights(null);
+    api
+      .getInsights(selectedRid, forDate)
+      .then((ins) => {
+        if (!cancelled) setInsights(ins);
+      })
+      .catch(() => {
+        if (!cancelled) setInsights(null);
+      })
+      .finally(() => {
+        if (!cancelled) setInsightsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -98,11 +120,43 @@ export function OrdersPage() {
     );
   };
 
+  const channelLabel = (channel: string) =>
+    channel === "whatsapp" ? "WhatsApp" : channel === "sms" ? "SMS" : "Copy";
+
+  const formatSentBadge = (po: PurchaseOrderRecord) => {
+    const dt = po.sent_at ? new Date(po.sent_at) : null;
+    const hhmm =
+      dt && !Number.isNaN(dt.getTime())
+        ? dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+        : "";
+    return `Sent${hhmm ? ` at ${hhmm}` : ""} via ${channelLabel(po.channel)}`;
+  };
+
+  const latestPoForGroup = (supplierId: number | null) =>
+    history.find((po) => po.for_date === forDate && (po.supplier_id ?? null) === (supplierId ?? null)) || null;
+
   const handleSendChannel = async (g: OrderMessageGroup, channel: "whatsapp" | "sms" | "copy") => {
-    if (!selectedRid) return;
-    setErr(null);
+    if (!selectedRid || sendingKey !== null) return;
     const key = `${g.supplier_id ?? "none"}:${channel}`;
+    const existingPo = latestPoForGroup(g.supplier_id);
+    if (existingPo) {
+      const confirmed = window.confirm(
+        `${formatSentBadge(existingPo)} for ${g.supplier_name} on ${forDate}. Send another order?`,
+      );
+      if (!confirmed) return;
+    }
+
+    setErr(null);
     setSendingKey(key);
+    const attemptMapKey = `${selectedRid}:${forDate}:${key}`;
+    if (!pendingIdemKeysRef.current[attemptMapKey]) {
+      pendingIdemKeysRef.current[attemptMapKey] =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const idempotencyKey = pendingIdemKeysRef.current[attemptMapKey];
+
     const text = formatMessage(g);
     try {
       if (channel === "copy" && navigator.clipboard) {
@@ -122,6 +176,7 @@ export function OrdersPage() {
         supplier_id: g.supplier_id,
         for_date: forDate,
         channel,
+        idempotency_key: idempotencyKey,
         lines: g.lines.map((ln) => ({
           item_id: ln.item_id,
           item_name: ln.item_name,
@@ -129,9 +184,11 @@ export function OrdersPage() {
           qty: ln.order_qty,
         })),
       });
-      setHistory((prev) => [res.purchase_order, ...prev]);
-      const okMsg = `Recorded ${channel.toUpperCase()} order for ${g.supplier_name}.`;
-      setSentBanner(okMsg);
+      delete pendingIdemKeysRef.current[attemptMapKey];
+      setHistory((prev) =>
+        prev.some((x) => x.id === res.purchase_order.id) ? prev : [res.purchase_order, ...prev],
+      );
+      const okMsg = `Recorded ${channelLabel(channel)} order for ${g.supplier_name}.`;
       setSentTicks((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
       showToast(okMsg, "ok");
     } catch (e) {
@@ -151,42 +208,52 @@ export function OrdersPage() {
         <input
           type="date"
           value={forDate}
-          onChange={(e) => setForDate(e.target.value)}
+          onChange={(e) => {
+            setErr(null);
+            setForDate(e.target.value);
+          }}
           className="ss-input min-h-[38px] px-2.5 py-1 text-xs"
         />
       </div>
 
       {err && <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-3 ss-shake">{err}</div>}
-      {sentBanner && (
-        <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-2.5 flex items-center gap-1.5 ss-slide-in">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{sentBanner}</span>
+
+      {insightsLoading ? (
+        <div className="ss-card space-y-2">
+          <div className="flex items-center gap-1.5 ss-card-title text-brand">
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span className="text-xs">SmartStock advice</span>
+          </div>
+          <SkeletonCards count={1} lines={3} />
         </div>
+      ) : (
+        insights && (
+          <div
+            style={enter.cardStyle(0)}
+            className={`ss-card bg-brand-soft/45 border-brand/30 space-y-2 ${enter.cardClass}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 ss-card-title text-brand">
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span className="text-xs">
+                  {insights.source === "template" ? "SmartStock advice" : insights.label}
+                </span>
+              </div>
+              <Badge tone={insights.source === "gemini" ? "brand" : "info"}>{insights.source}</Badge>
+            </div>
+            <ul className="space-y-1.5 text-xs text-text list-disc pl-4">
+              {insights.bullets.map((b, i) => (
+                <li key={i}>{b}</li>
+              ))}
+            </ul>
+          </div>
+        )
       )}
 
       {loading ? (
         <SkeletonCards count={4} lines={2} />
       ) : (
         <>
-          {insights && (
-            <div
-              style={enter.cardStyle(0)}
-              className={`ss-card bg-brand-soft/45 border-brand/30 space-y-2 ${enter.cardClass}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 ss-card-title text-brand">
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span className="text-xs">{insights.label}</span>
-                </div>
-                <Badge tone={insights.source === "gemini" ? "brand" : "info"}>{insights.source}</Badge>
-              </div>
-              <ul className="space-y-1.5 text-xs text-text list-disc pl-4">
-                {insights.bullets.map((b, i) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            </div>
-          )}
 
           {isOwner && ordersData && ordersData.total_order_value !== undefined && (
             <div
@@ -219,20 +286,28 @@ export function OrdersPage() {
                   message={`No positive order quantities needed for ${forDate}.`}
                 />
               ) : (
-                groups.map((g) => (
-                  <div
-                    key={g.supplier_id ?? "none"}
-                    className="ss-card border-brand/35 space-y-2.5 ss-slide-in"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Truck className="w-4 h-4 text-brand shrink-0" />
-                        <span className="ss-card-title">{g.supplier_name}</span>
+                groups.map((g) => {
+                  const existingPo = latestPoForGroup(g.supplier_id);
+                  return (
+                    <div
+                      key={g.supplier_id ?? "none"}
+                      className="ss-card border-brand/35 space-y-2.5 ss-slide-in"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Truck className="w-4 h-4 text-brand shrink-0" />
+                          <span className="ss-card-title">{g.supplier_name}</span>
+                        </div>
+                        {(g.whatsapp_phone || g.phone) && (
+                          <span className="text-[11px] text-muted">{g.whatsapp_phone || g.phone}</span>
+                        )}
                       </div>
-                      {(g.whatsapp_phone || g.phone) && (
-                        <span className="text-[11px] text-muted">{g.whatsapp_phone || g.phone}</span>
+
+                      {existingPo && (
+                        <div>
+                          <Badge tone="ok">{formatSentBadge(existingPo)}</Badge>
+                        </div>
                       )}
-                    </div>
 
                     <div className="space-y-1.5">
                       {g.lines.map((ln) => (
@@ -263,6 +338,7 @@ export function OrdersPage() {
                     <div className="grid grid-cols-3 gap-1.5">
                       <ActionButton
                         type="button"
+                        disabled={sendingKey !== null}
                         loading={sendingKey === `${g.supplier_id ?? "none"}:whatsapp`}
                         successTrigger={sentTicks[`${g.supplier_id ?? "none"}:whatsapp`] || 0}
                         successLabel="Sent"
@@ -275,6 +351,7 @@ export function OrdersPage() {
                       <ActionButton
                         type="button"
                         variant="secondary"
+                        disabled={sendingKey !== null}
                         loading={sendingKey === `${g.supplier_id ?? "none"}:sms`}
                         successTrigger={sentTicks[`${g.supplier_id ?? "none"}:sms`] || 0}
                         successLabel="Sent"
@@ -287,6 +364,7 @@ export function OrdersPage() {
                       <ActionButton
                         type="button"
                         variant="secondary"
+                        disabled={sendingKey !== null}
                         loading={sendingKey === `${g.supplier_id ?? "none"}:copy`}
                         successTrigger={sentTicks[`${g.supplier_id ?? "none"}:copy`] || 0}
                         successLabel="Copied"
@@ -298,7 +376,8 @@ export function OrdersPage() {
                       </ActionButton>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

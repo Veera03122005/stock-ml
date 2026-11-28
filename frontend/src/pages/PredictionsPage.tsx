@@ -68,7 +68,10 @@ export function PredictionsPage() {
         <input
           type="date"
           value={targetDate}
-          onChange={(e) => setTargetDate(e.target.value)}
+          onChange={(e) => {
+            setErr(null);
+            setTargetDate(e.target.value);
+          }}
           className="ss-input min-h-[38px] px-2.5 py-1 text-xs"
         />
       </div>
@@ -130,7 +133,7 @@ export function PredictionsPage() {
 
                     {p.model === "none" ? (
                       <div className="text-xs text-muted bg-bg border border-line rounded-ctl p-2.5">
-                        SmartStock needs 7 days of approved entries — {p.approved_days} of 7 days so far.
+                        Not enough history yet: SmartStock needs 7 days of approved entries ({Math.min(7, p.approved_days)} of 7)
                       </div>
                     ) : (
                       <>

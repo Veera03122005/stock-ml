@@ -140,3 +140,30 @@ def test_supplier_rbac_item_assignment_and_price_free_messages(client, world):
         assert audit is not None
     finally:
         db.close()
+
+
+def test_purchase_order_idempotency_prevents_duplicate_records(client, world):
+    rid = world["restaurants"]["r1"]
+    chicken_id = world["items"]["r1_chicken"]
+    manager_h = auth_header(world["tokens"]["mgr1"])
+    tomorrow = (date.fromisoformat(world["today"]) + timedelta(days=1)).isoformat()
+
+    payload = {
+        "supplier_id": None,
+        "for_date": tomorrow,
+        "channel": "whatsapp",
+        "idempotency_key": "idem-unique-po-1",
+        "lines": [{"item_id": chicken_id, "item_name": "Chicken", "unit": "kg", "qty": 12.0}],
+    }
+    first = client.post(f"/api/restaurants/{rid}/purchase-orders", headers=manager_h, json=payload)
+    assert first.status_code == 201
+    po_id = first.get_json()["purchase_order"]["id"]
+
+    second = client.post(f"/api/restaurants/{rid}/purchase-orders", headers=manager_h, json=payload)
+    assert second.status_code == 200
+    assert second.get_json().get("deduplicated") is True
+    assert second.get_json()["purchase_order"]["id"] == po_id
+
+    hist = client.get(f"/api/restaurants/{rid}/purchase-orders", headers=manager_h)
+    assert hist.status_code == 200
+    assert len(hist.get_json()["purchase_orders"]) == 1

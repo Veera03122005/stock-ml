@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, Download, FileText, Mail } from "lucide-react";
+import { ArrowLeft, Download, FileText, Mail } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -38,8 +38,8 @@ export function WeeklyReportPage() {
   const [report, setReport] = useState<WeeklyReportResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [pdfTick, setPdfTick] = useState(0);
   const [emailing, setEmailing] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const enter = useFirstEnter(Boolean(report && !loading));
 
@@ -50,7 +50,6 @@ export function WeeklyReportPage() {
     }
     setLoading(true);
     setErr(null);
-    setMsg(null);
     api
       .getWeeklyReport(selectedRid, weekStart)
       .then(setReport)
@@ -67,7 +66,8 @@ export function WeeklyReportPage() {
     setErr(null);
     try {
       await api.downloadWeeklyReportPdf(selectedRid, weekStart);
-      showToast("Weekly PDF downloaded", "ok");
+      setPdfTick((k) => k + 1);
+      showToast("PDF downloaded", "ok");
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Could not download PDF.");
     } finally {
@@ -78,12 +78,9 @@ export function WeeklyReportPage() {
   const handleEmail = async () => {
     setEmailing(true);
     setErr(null);
-    setMsg(null);
     try {
       const res = await api.emailWeeklyReport(selectedRid, weekStart);
-      const okMsg = `Weekly PDF emailed to ${res.to}.`;
-      setMsg(okMsg);
-      showToast(okMsg, "ok");
+      showToast(`Weekly PDF emailed to ${res.to}.`, "ok");
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Could not email report.");
     } finally {
@@ -113,7 +110,10 @@ export function WeeklyReportPage() {
         <input
           type="date"
           value={weekStart}
-          onChange={(e) => setWeekStart(e.target.value)}
+          onChange={(e) => {
+            setErr(null);
+            setWeekStart(e.target.value);
+          }}
           className="ss-input min-h-[38px] px-2.5 py-1 text-xs"
         />
       </div>
@@ -123,6 +123,8 @@ export function WeeklyReportPage() {
           type="button"
           onClick={handleDownloadPdf}
           loading={downloading}
+          successTrigger={pdfTick}
+          successLabel="PDF downloaded"
           icon={<Download className="w-4 h-4" />}
           className="flex-1 text-xs"
         >
@@ -143,12 +145,6 @@ export function WeeklyReportPage() {
       </div>
 
       {err && <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-3 ss-shake">{err}</div>}
-      {msg && (
-        <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-3 flex items-center gap-1.5 ss-slide-in">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{msg}</span>
-        </div>
-      )}
 
       {loading ? (
         <div className="space-y-3">
@@ -181,11 +177,22 @@ export function WeeklyReportPage() {
 
             <div style={enter.cardStyle(3)} className={`ss-card ${enter.cardClass}`}>
               <div className="ss-card-title mb-2">Consumption vs Previous Week</div>
-              <div className="h-44 w-full">
+              <div className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%" key={`wr-${resolvedTheme}`}>
-                  <BarChart data={report.consumption_by_item}>
+                  <BarChart data={report.consumption_by_item} margin={{ top: 6, right: 6, left: 0, bottom: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={palette.line} />
-                    <XAxis dataKey="item_name" tick={{ fontSize: 10, fill: palette.muted }} />
+                    <XAxis
+                      dataKey="item_name"
+                      interval={0}
+                      angle={-30}
+                      textAnchor="end"
+                      height={58}
+                      tick={{ fontSize: 10, fill: palette.muted }}
+                      tickFormatter={(v) => {
+                        const s = String(v);
+                        return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+                      }}
+                    />
                     <YAxis tick={{ fontSize: 10, fill: palette.muted }} width={32} />
                     <Tooltip
                       contentStyle={{

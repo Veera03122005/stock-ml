@@ -8,6 +8,7 @@ import re
 from zoneinfo import ZoneInfo
 
 from flask import Blueprint, g, jsonify, request
+from sqlalchemy.exc import IntegrityError
 
 from backend.auth.access import (
     error_response,
@@ -17,7 +18,7 @@ from backend.auth.access import (
 )
 from backend.ml.orders import generate_orders_for_restaurant
 from backend.ml.units import format_qty, round_display_qty
-from backend.models import AuditLog, Item, PurchaseOrder, Supplier, User
+from backend.models import AuditLog, ExternalCache, Item, PurchaseOrder, Supplier, User
 from backend.routes.alerts import invalidate_operational_caches
 
 suppliers_bp = Blueprint("suppliers", __name__)
@@ -319,6 +320,49 @@ def create_purchase_order(rid: int):
             }
         )
 
+    idempotency_key = str(data.get("idempotency_key") or "").strip()[:120]
+    idem_cache_key = f"po_idem:{rid}:{idempotency_key}" if idempotency_key else None
+    if idem_cache_key:
+        cached_idem = (
+            g.db.query(ExternalCache)
+            .filter(ExternalCache.key == idem_cache_key)
+            .first()
+        )
+        if cached_idem:
+            try:
+                existing_po_id = int(json.loads(cached_idem.payload_json).get("po_id"))
+            except Exception:
+                existing_po_id = None
+            if existing_po_id:
+                existing_po = (
+                    g.db.query(PurchaseOrder)
+                    .filter(PurchaseOrder.id == existing_po_id, PurchaseOrder.restaurant_id == rid)
+                    .first()
+                )
+                if existing_po:
+                    ex_sup_name = None
+                    if existing_po.supplier_id:
+                        ex_sup = g.db.query(Supplier).filter(Supplier.id == existing_po.supplier_id).first()
+                        ex_sup_name = ex_sup.name if ex_sup else None
+                    ex_user = g.db.query(User).filter(User.id == existing_po.sent_by).first()
+                    return (
+                        jsonify(
+                            redact_costs(
+                                {
+                                    "purchase_order": _serialize_po(
+                                        existing_po,
+                                        ex_sup_name,
+                                        ex_user.name if ex_user else g.current_user.name,
+                                    ),
+                                    "deduplicated": True,
+                                },
+                                g.current_user.role,
+                            )
+                        ),
+                        200,
+                    )
+
+    now = datetime.now(timezone.utc)
     po = PurchaseOrder(
         restaurant_id=rid,
         supplier_id=supplier_id,
@@ -326,7 +370,7 @@ def create_purchase_order(rid: int):
         lines_json=json.dumps(clean_lines),
         channel=channel,
         sent_by=g.current_user.id,
-        sent_at=datetime.now(timezone.utc),
+        sent_at=now,
     )
     g.db.add(po)
     g.db.flush()
@@ -346,11 +390,50 @@ def create_purchase_order(rid: int):
                     "line_count": len(clean_lines),
                 }
             ),
-            at=datetime.now(timezone.utc),
+            at=now,
         )
     )
+    if idem_cache_key:
+        existing_key_row = g.db.query(ExternalCache).filter(ExternalCache.key == idem_cache_key).first()
+        if existing_key_row:
+            existing_key_row.payload_json = json.dumps({"po_id": po.id})
+            existing_key_row.fetched_at = now
+        else:
+            g.db.add(
+                ExternalCache(
+                    key=idem_cache_key,
+                    payload_json=json.dumps({"po_id": po.id}),
+                    fetched_at=now,
+                )
+            )
     invalidate_operational_caches(g.db, rid)
-    g.db.commit()
+    try:
+        g.db.commit()
+    except IntegrityError:
+        g.db.rollback()
+        if idem_cache_key:
+            cached_idem = g.db.query(ExternalCache).filter(ExternalCache.key == idem_cache_key).first()
+            if cached_idem:
+                existing_po_id = int(json.loads(cached_idem.payload_json).get("po_id") or 0)
+                existing_po = (
+                    g.db.query(PurchaseOrder)
+                    .filter(PurchaseOrder.id == existing_po_id, PurchaseOrder.restaurant_id == rid)
+                    .first()
+                )
+                if existing_po:
+                    return (
+                        jsonify(
+                            redact_costs(
+                                {
+                                    "purchase_order": _serialize_po(existing_po, supplier_name, g.current_user.name),
+                                    "deduplicated": True,
+                                },
+                                g.current_user.role,
+                            )
+                        ),
+                        200,
+                    )
+        raise
     g.db.refresh(po)
 
     return jsonify(redact_costs({"purchase_order": _serialize_po(po, supplier_name, g.current_user.name)}, g.current_user.role)), 201

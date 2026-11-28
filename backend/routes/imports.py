@@ -344,9 +344,9 @@ def _build_preview_rows(
     return preview
 
 
-def _serialize_import(imp: ImportJob, rows: list[dict]) -> dict:
+def _serialize_import(imp: ImportJob, rows: list[dict], items: list[Item] | None = None) -> dict:
     with_errors = sum(1 for r in rows if r.get("errors"))
-    return {
+    payload = {
         "id": imp.id,
         "restaurant_id": imp.restaurant_id,
         "filename": imp.filename,
@@ -360,6 +360,9 @@ def _serialize_import(imp: ImportJob, rows: list[dict]) -> dict:
             "with_errors": with_errors,
         },
     }
+    if items is not None:
+        payload["items"] = [{"id": it.id, "name": it.name, "unit": it.unit} for it in items]
+    return payload
 
 
 @imports_bp.get("/api/restaurants/<int:rid>/imports/template")
@@ -534,11 +537,12 @@ def upload_import_preview(rid: int):
     g.db.commit()
     g.db.refresh(imp)
 
+    item_options = [{"id": it.id, "name": it.name, "unit": it.unit} for it in items]
     return (
         jsonify(
             {
-                "import": _serialize_import(imp, preview_rows),
-                "items": [{"id": it.id, "name": it.name, "unit": it.unit} for it in items],
+                "import": _serialize_import(imp, preview_rows, items=items),
+                "items": item_options,
             }
         ),
         201,

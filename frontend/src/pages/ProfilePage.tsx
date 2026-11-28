@@ -20,13 +20,11 @@ export function ProfilePage() {
   const [saveTick, setSaveTick] = useState(0);
   const [urlTick, setUrlTick] = useState(0);
   const [shakeTick, setShakeTick] = useState(0);
-  const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const enter = useFirstEnter(true);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    setMsg(null);
     setErr(null);
     setSaving(true);
     try {
@@ -41,7 +39,6 @@ export function ProfilePage() {
       await refreshSession();
       setCurrentPassword("");
       setNewPassword("");
-      setMsg("Profile updated.");
       setSaveTick((k) => k + 1);
       showToast("Profile updated", "ok");
     } catch (error) {
@@ -134,7 +131,6 @@ export function ProfilePage() {
           </div>
         </div>
 
-        {msg && <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-2.5">{msg}</div>}
         {err && <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-2.5">{err}</div>}
 
         <ActionButton

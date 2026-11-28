@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.config import _normalize_database_url
-from backend.llm.gemini import ADVICE_LABEL, build_advice_payload, generate_advice
+from backend.llm.gemini import ADVICE_LABEL, TEMPLATE_ADVICE_LABEL, build_advice_payload, generate_advice
 from tests.conftest import auth_header
 
 
@@ -79,7 +79,7 @@ def test_insights_endpoint_template_fallback_and_db_caching(client, world, monke
     assert resp1.status_code == 200
     body1 = resp1.get_json()
     assert body1["source"] == "template"
-    assert body1["label"] == ADVICE_LABEL
+    assert body1["label"] == TEMPLATE_ADVICE_LABEL
     assert len(body1["bullets"]) == 4
 
     # Second call reads from insights cache even if generate_advice were unavailable
@@ -139,8 +139,23 @@ def test_gemini_skipped_when_all_not_enough_data_and_no_nulls_in_prompt(client, 
         assert mock_client.call_count == 0
     body = resp.get_json()
     assert body["source"] == "template"
+    assert body["label"] == TEMPLATE_ADVICE_LABEL
     # world already has 1 approved entry on today for Rice + 3 seeded days = 4 of 7
-    assert "SmartStock needs 7 days of approved entries before it can advise. 4 of 7 days so far." in body["text"]
+    assert "Not enough history yet: SmartStock needs 7 days of approved entries (4 of 7)" in body["text"]
+
+    # Singular holiday wording check ("1 day" not "1 days")
+    hol_1 = generate_advice(
+        {
+            "for_date": tomorrow,
+            "recommended orders": [{"item": "Chicken", "unit": "kg", "quantity": 10, "reason": "Covers 1 day"}],
+            "holiday context": {"is holiday": False, "days to next holiday": 1},
+        },
+        api_key="",
+    )
+    assert hol_1["source"] == "template"
+    assert hol_1["label"] == TEMPLATE_ADVICE_LABEL
+    assert "Next holiday in 1 day" in hol_1["text"]
+    assert "1 days" not in hol_1["text"]
 
     # When one item has predictions and another is "not enough data" (plus null weather/holiday fields),
     # build_advice_payload and generate_advice must strip every null/empty field before Gemini call
@@ -467,3 +482,55 @@ def test_advice_payload_matches_orders_display_rounding_and_invalidation(client,
         ins2 = client.get(f"/api/restaurants/{r1}/insights?date={tomorrow}", headers=owner_h)
         assert ins2.status_code == 200
         assert mock_adv2.call_count == 1
+
+
+def test_reset_demo_db_purges_non_seed_users_and_restaurants(app):
+    from backend.auth.passwords import hash_password
+    from backend.db import SessionLocal
+    from backend.models import Restaurant, User
+    from backend.seed.reset_demo import reset_demo_db
+
+    db = SessionLocal()
+    try:
+        rogue = User(
+            name="Rogue Owner",
+            email="rogue.owner@example.com",
+            password_hash=hash_password("RoguePass123!"),
+            role="owner",
+            is_active=True,
+        )
+        db.add(rogue)
+        db.flush()
+        rogue_rest = Restaurant(
+            owner_id=rogue.id,
+            name="Rogue Kitchen",
+            city="Hyderabad",
+            country_code="IN",
+            lat=17.38,
+            lon=78.45,
+            timezone="Asia/Kolkata",
+        )
+        db.add(rogue_rest)
+        db.commit()
+    finally:
+        db.close()
+
+    summary = reset_demo_db()
+    assert summary["pending_approvals"] == 16
+    assert summary["today_entries"] == 0
+    emails = {u["email"] for u in summary["remaining_users"]}
+    assert "rogue.owner@example.com" not in emails
+    assert emails == {
+        "demo.owner@smartstock.app",
+        "demo.manager@smartstock.app",
+        "demo.staff1@smartstock.app",
+        "demo.staff2@smartstock.app",
+        "owner.b@smartstock.app",
+    }
+
+    db_check = SessionLocal()
+    try:
+        rest_names = {r.name for r in db_check.query(Restaurant).all()}
+        assert rest_names == {"Demo Non-Veg Kitchen", "Owner B Empty Kitchen"}
+    finally:
+        db_check.close()

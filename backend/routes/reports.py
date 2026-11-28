@@ -14,7 +14,7 @@ from backend.auth.access import (
     require_role,
 )
 from backend.config import Config
-from backend.models import AuditLog, DailyEntry, Item
+from backend.models import AuditLog, DailyEntry, Item, User
 
 reports_bp = Blueprint("reports", __name__)
 
@@ -155,6 +155,39 @@ def report_summary(rid: int):
     return jsonify(redact_costs(payload, g.current_user.role)), 200
 
 
+def _format_audit_label(action: str, detail: dict) -> str:
+    if action == "entries_saved":
+        cnt = detail.get("count")
+        dt = detail.get("entry_date")
+        suffix = f" ({cnt} items{f' for {dt}' if dt else ''})" if cnt else ""
+        return f"Stock entries saved{suffix}"
+    if action == "entry_updated":
+        dt = detail.get("entry_date")
+        return f"Stock entry updated{f' for {dt}' if dt else ''}"
+    if action == "entries_approved":
+        ids = detail.get("entry_ids") or []
+        return f"Entries approved ({len(ids)})" if ids else "Entries approved"
+    if action == "entry_corrected":
+        field = detail.get("field")
+        reason = detail.get("reason")
+        extra = f" ({field})" if field else ""
+        note = f" — {reason}" if reason else ""
+        return f"Approved entry corrected{extra}{note}"
+    if action == "purchase_order_sent":
+        ch = str(detail.get("channel") or "").lower()
+        sup = detail.get("supplier_name")
+        ch_lbl = "WhatsApp" if ch == "whatsapp" else ("SMS" if ch == "sms" else ("clipboard copy" if ch == "copy" else ch.upper() or "channel"))
+        return f"Order sent via {ch_lbl}{f' to {sup}' if sup else ''}"
+    if action == "import":
+        cnt = detail.get("saved_count")
+        fn = detail.get("filename")
+        return f"Stock import committed ({cnt} saved){f' · {fn}' if fn else ''}" if cnt is not None else "Stock import committed"
+    if action == "item_created":
+        name = detail.get("name")
+        return f"Item added{f': {name}' if name else ''}"
+    return action.replace("_", " ").capitalize()
+
+
 @reports_bp.get("/api/restaurants/<int:rid>/audit")
 @require_role("owner", "manager")
 @require_restaurant_access("rid")
@@ -175,6 +208,12 @@ def restaurant_audit(rid: int):
         end_dt = datetime.combine(parsed_to, datetime.max.time(), tzinfo=timezone.utc)
         q = q.filter(AuditLog.at <= end_dt)
     rows = q.order_by(AuditLog.at.desc(), AuditLog.id.desc()).limit(200).all()
+    user_ids = {r.user_id for r in rows if r.user_id is not None}
+    users_by_id = (
+        {u.id: u.name for u in g.db.query(User).filter(User.id.in_(user_ids)).all()}
+        if user_ids
+        else {}
+    )
     logs = []
     for row in rows:
         try:
@@ -185,8 +224,10 @@ def restaurant_audit(rid: int):
             {
                 "id": row.id,
                 "user_id": row.user_id,
+                "user_name": users_by_id.get(row.user_id) if row.user_id is not None else None,
                 "restaurant_id": row.restaurant_id,
                 "action": row.action,
+                "label": _format_audit_label(row.action, detail),
                 "entity": row.entity,
                 "entity_id": row.entity_id,
                 "detail": detail,

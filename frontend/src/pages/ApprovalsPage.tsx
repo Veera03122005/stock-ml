@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, CheckCheck, CheckCircle2, Edit3 } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { ActionButton } from "../components/ActionButton";
@@ -13,6 +13,7 @@ import type { DailyEntry } from "../types";
 export function ApprovalsPage() {
   const { selectedRid } = useAuth();
   const { showToast } = useToast();
+  const corrFormRef = useRef<HTMLFormElement | null>(null);
   const [entries, setEntries] = useState<DailyEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [approvingAll, setApprovingAll] = useState(false);
@@ -23,13 +24,19 @@ export function ApprovalsPage() {
   const [closing, setClosing] = useState("");
   const [wasted, setWasted] = useState("");
   const [reason, setReason] = useState("");
+  const [corrReasonErr, setCorrReasonErr] = useState<string | null>(null);
   const [savingCorr, setSavingCorr] = useState(false);
   const [corrTick, setCorrTick] = useState(0);
   const [corrShake, setCorrShake] = useState(0);
-  const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const enter = useFirstEnter(!loading);
+
+  useEffect(() => {
+    if (correcting) {
+      corrFormRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [correcting?.id]);
 
   const load = async () => {
     if (!selectedRid) {
@@ -57,13 +64,11 @@ export function ApprovalsPage() {
   const approveIds = async (ids: number[], isAll = false) => {
     if (!selectedRid || ids.length === 0) return;
     setErr(null);
-    setMsg(null);
     if (isAll) setApprovingAll(true);
     else setApprovingId(ids[0]);
     try {
       const res = await api.approveEntries(selectedRid, { entry_ids: ids });
       const text = `Approved ${res.approved_count} entries.`;
-      setMsg(text);
       showToast(text, "ok");
       if (isAll) setApproveAllTick((k) => k + 1);
       else setApprovedTickMap((m) => ({ ...m, [ids[0]]: (m[ids[0]] || 0) + 1 }));
@@ -81,9 +86,9 @@ export function ApprovalsPage() {
     e.preventDefault();
     if (!correcting) return;
     setErr(null);
-    setMsg(null);
+    setCorrReasonErr(null);
     if (!reason.trim()) {
-      setErr("Correction reason is required.");
+      setCorrReasonErr("Enter a reason for the correction.");
       setCorrShake((k) => k + 1);
       return;
     }
@@ -95,11 +100,11 @@ export function ApprovalsPage() {
         reason: reason.trim(),
       });
       const okMsg = `Corrected ${correcting.item_name} (${correcting.entry_date}) with audit log.`;
-      setMsg(okMsg);
       setCorrTick((k) => k + 1);
       showToast(okMsg, "ok");
       setCorrecting(null);
       setReason("");
+      setCorrReasonErr(null);
       await load();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : "Correction failed.");
@@ -131,75 +136,10 @@ export function ApprovalsPage() {
         )}
       </div>
 
-      {msg && (
-        <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-2.5 ss-slide-in">
-          {msg}
-        </div>
-      )}
       {err && (
         <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-2.5 ss-shake">
           {err}
         </div>
-      )}
-
-      {correcting && (
-        <form onSubmit={handleCorrect} className="ss-card border-warn/40 bg-warn-bg/40 space-y-2.5 ss-slide-in">
-          <div className="ss-card-title text-warn">
-            Correct Approved Entry: {correcting.item_name} ({correcting.entry_date})
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block">
-              <span className="ss-label">Closing</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                required
-                value={closing}
-                onChange={(e) => setClosing(e.target.value)}
-                className="ss-input mt-0.5 w-full"
-              />
-            </label>
-            <label className="block">
-              <span className="ss-label">Wasted</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.1"
-                required
-                value={wasted}
-                onChange={(e) => setWasted(e.target.value)}
-                className="ss-input mt-0.5 w-full"
-              />
-            </label>
-          </div>
-          <label className="block">
-            <span className="ss-label">Mandatory Correction Reason</span>
-            <input
-              type="text"
-              required
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g., Recounted cold storage crate"
-              className="ss-input mt-0.5 w-full text-xs"
-            />
-          </label>
-          <div className="flex gap-2">
-            <ActionButton
-              type="submit"
-              loading={savingCorr}
-              successTrigger={corrTick}
-              successLabel="Saved"
-              shakeTrigger={corrShake}
-              className="flex-1"
-            >
-              Save Correction
-            </ActionButton>
-            <button type="button" onClick={() => setCorrecting(null)} className="ss-btn ss-btn-secondary text-xs">
-              Cancel
-            </button>
-          </div>
-        </form>
       )}
 
       {loading ? (
@@ -250,31 +190,112 @@ export function ApprovalsPage() {
               Recent Approved ({approved.length})
             </h2>
             {approved.map((e, idx) => (
-              <div
-                key={e.id}
-                style={enter.cardStyle(idx)}
-                className={`ss-card flex items-center justify-between gap-2 ${enter.cardClass}`}
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="ss-card-title truncate">{e.item_name || `Item #${e.item_id}`}</span>
-                    <Badge tone="ok">approved</Badge>
-                  </div>
-                  <div className="text-xs text-muted">
-                    {e.entry_date} · Used {e.consumption} {e.unit} · Waste {e.wasted} · Close {e.closing}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCorrecting(e);
-                    setClosing(String(e.closing));
-                    setWasted(String(e.wasted));
-                  }}
-                  className="ss-btn ss-btn-secondary min-h-[36px] px-2.5 text-xs shrink-0"
+              <div key={e.id} className="space-y-2">
+                <div
+                  style={enter.cardStyle(idx)}
+                  className={`ss-card flex items-center justify-between gap-2 ${enter.cardClass}`}
                 >
-                  <Edit3 className="w-3.5 h-3.5" /> Correct
-                </button>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="ss-card-title truncate">{e.item_name || `Item #${e.item_id}`}</span>
+                      <Badge tone="ok">approved</Badge>
+                    </div>
+                    <div className="text-xs text-muted">
+                      {e.entry_date} · Used {e.consumption} {e.unit} · Waste {e.wasted} · Close {e.closing}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCorrecting(e);
+                      setClosing(String(e.closing));
+                      setWasted(String(e.wasted));
+                      setReason("");
+                      setCorrReasonErr(null);
+                      setErr(null);
+                    }}
+                    className="ss-btn ss-btn-secondary min-h-[36px] px-2.5 text-xs shrink-0"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" /> Correct
+                  </button>
+                </div>
+
+                {correcting?.id === e.id && (
+                  <form
+                    ref={corrFormRef}
+                    noValidate
+                    onSubmit={handleCorrect}
+                    className="ss-card border-warn/40 bg-warn-bg/40 space-y-2.5 ss-slide-in"
+                  >
+                    <div className="ss-card-title text-warn">
+                      Correct Approved Entry: {correcting.item_name} ({correcting.entry_date})
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="ss-label">Closing</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          value={closing}
+                          onChange={(ev) => setClosing(ev.target.value)}
+                          className="ss-input mt-0.5 w-full"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="ss-label">Wasted</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          value={wasted}
+                          onChange={(ev) => setWasted(ev.target.value)}
+                          className="ss-input mt-0.5 w-full"
+                        />
+                      </label>
+                    </div>
+                    <label className="block">
+                      <span className="ss-label">Mandatory Correction Reason</span>
+                      <input
+                        type="text"
+                        value={reason}
+                        onChange={(ev) => {
+                          setReason(ev.target.value);
+                          if (corrReasonErr) setCorrReasonErr(null);
+                        }}
+                        placeholder="e.g., Recounted cold storage crate"
+                        className={`ss-input mt-0.5 w-full text-xs ${
+                          corrReasonErr ? "border-bad ss-shake" : ""
+                        }`}
+                      />
+                      {corrReasonErr && (
+                        <div className="mt-1 text-[11px] text-bad font-medium">{corrReasonErr}</div>
+                      )}
+                    </label>
+                    <div className="flex gap-2">
+                      <ActionButton
+                        type="submit"
+                        loading={savingCorr}
+                        successTrigger={corrTick}
+                        successLabel="Saved"
+                        shakeTrigger={corrShake}
+                        className="flex-1"
+                      >
+                        Save Correction
+                      </ActionButton>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCorrecting(null);
+                          setCorrReasonErr(null);
+                        }}
+                        className="ss-btn ss-btn-secondary text-xs"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             ))}
           </section>

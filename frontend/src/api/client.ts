@@ -479,8 +479,9 @@ export const api = {
       for_date: string;
       channel: "whatsapp" | "sms" | "copy";
       lines: Array<{ item_id: number; item_name?: string; unit?: string; qty: number }>;
+      idempotency_key?: string;
     },
-  ): Promise<{ purchase_order: PurchaseOrderRecord }> {
+  ): Promise<{ purchase_order: PurchaseOrderRecord; deduplicated?: boolean }> {
     return request(`/api/restaurants/${rid}/purchase-orders`, {
       method: "POST",
       body: JSON.stringify(payload),
