@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
 
-const DEFAULT_LAN_API = "http://192.168.1.100:5000";
+const DEFAULT_LAN_API = import.meta.env.VITE_API_BASE_URL || "http://192.168.1.100:5000";
 
 export function getDefaultApiBaseUrl(): string {
   if (Capacitor.isNativePlatform()) {
