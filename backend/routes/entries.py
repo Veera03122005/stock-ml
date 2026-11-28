@@ -166,7 +166,7 @@ def list_entries(rid: int):
                 }
             )
 
-    return jsonify({"entries": entries, "items_meta": items_meta}), 200
+    return jsonify({"entries": entries, "items_meta": items_meta, "today": _today_in_tz(g.restaurant.timezone).isoformat()}), 200
 
 
 @entries_bp.post("/api/restaurants/<int:rid>/entries")
@@ -294,6 +294,29 @@ def bulk_save_entries(rid: int):
             g.db.add(entry)
             saved_entries.append((entry, item))
 
+    if saved_entries:
+        g.db.flush()
+        now = datetime.now(timezone.utc)
+        g.db.add(
+            AuditLog(
+                user_id=user.id,
+                restaurant_id=rid,
+                action="entries_saved",
+                entity="daily_entries",
+                entity_id=saved_entries[0][0].id if len(saved_entries) == 1 else None,
+                detail_json=json.dumps(
+                    {
+                        "entry_date": entry_date.isoformat(),
+                        "count": len(saved_entries),
+                        "entry_ids": [e.id for e, _ in saved_entries],
+                        "item_ids": [it.id for _, it in saved_entries],
+                        "role": user.role,
+                    }
+                ),
+                at=now,
+            )
+        )
+
     invalidate_operational_caches(g.db, rid)
     g.db.commit()
     for entry, _ in saved_entries:
@@ -408,6 +431,35 @@ def update_entry(eid: int):
                     )
                 )
 
+    else:
+        changes = {}
+        for field, (old_v, new_v) in (
+            ("opening", (entry.opening, new_opening)),
+            ("delivered", (entry.delivered, new_delivered)),
+            ("closing", (entry.closing, new_closing)),
+            ("wasted", (entry.wasted, new_wasted)),
+        ):
+            if old_v != new_v:
+                changes[field] = {"old": old_v, "new": new_v}
+        g.db.add(
+            AuditLog(
+                user_id=user.id,
+                restaurant_id=entry.restaurant_id,
+                action="entry_updated",
+                entity="daily_entries",
+                entity_id=entry.id,
+                detail_json=json.dumps(
+                    {
+                        "entry_date": entry.entry_date.isoformat(),
+                        "item_id": entry.item_id,
+                        "role": user.role,
+                        "changes": changes,
+                    }
+                ),
+                at=datetime.now(timezone.utc),
+            )
+        )
+
     entry.opening = new_opening
     entry.delivered = new_delivered
     entry.closing = new_closing
@@ -477,6 +529,7 @@ def approve_entries(rid: int):
                 at=now,
             )
         )
+
     invalidate_operational_caches(g.db, rid)
     g.db.commit()
     return jsonify({"approved_count": len(approved_ids), "entry_ids": approved_ids}), 200

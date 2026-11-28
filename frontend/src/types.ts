@@ -215,6 +215,12 @@ export interface ImportRowPreview {
   warnings: string[];
 }
 
+export interface ImportItemOption {
+  id: number;
+  name: string;
+  unit: "kg" | "L" | "pcs";
+}
+
 export interface ImportPreviewResponse {
   import: {
     id: number;
@@ -230,6 +236,7 @@ export interface ImportPreviewResponse {
       with_errors: number;
     };
   };
+  items?: ImportItemOption[];
 }
 
 export interface ImportCommitResponse {

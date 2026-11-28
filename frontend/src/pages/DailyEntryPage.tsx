@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, Save } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, Lock, Save } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { formatQty } from "../lib/format";
@@ -21,15 +21,26 @@ interface DraftRow {
   inline_error?: string;
 }
 
+function localTodayIso() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export function DailyEntryPage() {
-  const { selectedRid } = useAuth();
-  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const { selectedRid, user } = useAuth();
+  const [entryDate, setEntryDate] = useState(localTodayIso);
+  const [restaurantToday, setRestaurantToday] = useState(localTodayIso);
   const [rows, setRows] = useState<DraftRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [serverWarnings, setServerWarnings] = useState<EntryWarning[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const isStaffReadOnlyDate = user?.role === "staff" && entryDate !== restaurantToday;
 
   const loadDay = async () => {
     if (!selectedRid) return;
@@ -38,6 +49,9 @@ export function DailyEntryPage() {
     setServerWarnings([]);
     try {
       const res = await api.listEntries(selectedRid, { date: entryDate });
+      if (res.today) {
+        setRestaurantToday(res.today);
+      }
       const byItem = new Map<number, DailyEntry>();
       for (const e of res.entries) byItem.set(e.item_id, e);
 
@@ -72,6 +86,7 @@ export function DailyEntryPage() {
   }, [selectedRid, entryDate]);
 
   const updateField = (itemId: number, field: "opening" | "delivered" | "closing" | "wasted", val: string) => {
+    if (isStaffReadOnlyDate) return;
     setRows((prev) =>
       prev.map((r) => (r.item_id === itemId ? { ...r, [field]: val, inline_error: undefined } : r)),
     );
@@ -95,6 +110,10 @@ export function DailyEntryPage() {
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRid) return;
+    if (isStaffReadOnlyDate) {
+      setError("Only today can be edited.");
+      return;
+    }
     setError(null);
     setMessage(null);
     setServerWarnings([]);
@@ -105,25 +124,33 @@ export function DailyEntryPage() {
       return;
     }
 
-    let hasMissingClosing = false;
+    const missingIds = new Set(editable.filter(isRowTouchedWithoutClosing).map((r) => r.item_id));
+    const missingRows = editable.filter((r) => missingIds.has(r.item_id));
     setRows((prev) =>
-      prev.map((r) => {
-        if (isRowTouchedWithoutClosing(r)) {
-          hasMissingClosing = true;
-          return { ...r, inline_error: "Enter closing" };
-        }
-        return { ...r, inline_error: undefined };
-      }),
+      prev.map((r) =>
+        missingIds.has(r.item_id)
+          ? { ...r, inline_error: "Enter closing" }
+          : { ...r, inline_error: undefined },
+      ),
     );
 
-    if (hasMissingClosing) {
-      setError("Enter closing quantity for all updated items before saving.");
+    if (missingRows.length > 0) {
+      const missingNames = missingRows.map((r) => r.name).join(", ");
+      setError(`Not saved — enter closing for: ${missingNames}.`);
       return;
     }
 
     const readyRows = editable.filter((r) => r.closing.trim() !== "");
     if (readyRows.length === 0) {
       setError("Enter closing quantity for at least one item before saving.");
+      return;
+    }
+
+    const negativeRows = readyRows.filter(
+      (r) => num(r.opening) + num(r.delivered) - num(r.closing) - num(r.wasted) < 0,
+    );
+    if (negativeRows.length > 0) {
+      setError(`Not saved — negative consumption for: ${negativeRows.map((r) => r.name).join(", ")}.`);
       return;
     }
 
@@ -176,6 +203,13 @@ export function DailyEntryPage() {
         </div>
       </div>
 
+      {isStaffReadOnlyDate && (
+        <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center gap-2">
+          <Lock className="w-4 h-4 shrink-0" />
+          <span>Only today can be edited. Viewing {entryDate} in read-only mode.</span>
+        </div>
+      )}
+
       {error && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{error}</div>}
       {message && (
         <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center gap-2">
@@ -215,7 +249,7 @@ export function DailyEntryPage() {
               r.yesterday_closing !== null &&
               r.yesterday_closing > 0 &&
               Math.abs(opening - r.yesterday_closing) / r.yesterday_closing > 0.05;
-            const locked = r.status === "approved";
+            const locked = r.status === "approved" || isStaffReadOnlyDate;
 
             return (
               <div
@@ -269,6 +303,7 @@ export function DailyEntryPage() {
                         min="0"
                         placeholder={placeholder}
                         disabled={locked}
+                        readOnly={locked}
                         value={r[field]}
                         onChange={(e) => updateField(r.item_id, field, e.target.value)}
                         className={`mt-0.5 w-full rounded-lg border px-2.5 py-1.5 text-sm disabled:bg-slate-100 ${
@@ -316,14 +351,16 @@ export function DailyEntryPage() {
             );
           })}
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full py-3 rounded-xl bg-emerald-600 text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-60"
-          >
-            <Save className="w-4 h-4" />
-            {saving ? "Saving..." : "Save Day"}
-          </button>
+          {!isStaffReadOnlyDate && (
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full py-3 rounded-xl bg-emerald-600 text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              {saving ? "Saving..." : "Save Day"}
+            </button>
+          )}
         </div>
       )}
     </form>

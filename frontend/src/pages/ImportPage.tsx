@@ -14,14 +14,14 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import type { ImportCommitResponse, ImportRowPreview, Item } from "../types";
+import type { ImportCommitResponse, ImportItemOption, ImportRowPreview } from "../types";
 
 export function ImportPage() {
-  const { selectedRid } = useAuth();
+  const { selectedRid, user } = useAuth();
   const navigate = useNavigate();
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [items, setItems] = useState<Item[]>([]);
+  const [items, setItems] = useState<ImportItemOption[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -32,12 +32,15 @@ export function ImportPage() {
   const [commitResult, setCommitResult] = useState<ImportCommitResponse | null>(null);
 
   useEffect(() => {
-    if (!selectedRid) return;
+    if (!selectedRid || user?.role === "staff") {
+      setItems([]);
+      return;
+    }
     api
       .listItems(selectedRid)
-      .then((res) => setItems(res.items.filter((i) => i.is_active)))
+      .then((res) => setItems(res.items.filter((i) => i.is_active).map((i) => ({ id: i.id, name: i.name, unit: i.unit }))))
       .catch(() => setItems([]));
-  }, [selectedRid]);
+  }, [selectedRid, user?.role]);
 
   if (!selectedRid) {
     return <div className="text-sm text-slate-600 p-3">Select or create a restaurant first.</div>;
@@ -61,6 +64,9 @@ export function ImportPage() {
       setImportId(res.import.id);
       setFilename(res.import.filename);
       setRows(res.import.rows);
+      if (res.items && res.items.length > 0) {
+        setItems(res.items);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not parse uploaded file.");
     } finally {

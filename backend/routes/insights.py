@@ -64,9 +64,28 @@ def get_insights(rid: int):
         )
 
     preds_data = format_predictions_payload(compute_restaurant_predictions(g.db, g.restaurant, for_date))
-    orders_data = format_orders_payload(compute_restaurant_orders(g.db, g.restaurant, for_date))
-    context = build_advice_payload(for_date.isoformat(), preds_data, orders_data)
-    advice = generate_advice(context)
+    preds = preds_data.get("predictions") or []
+    all_not_enough = (len(preds) == 0) or all(
+        p.get("model") == "none" or p.get("predicted_consumption") is None
+        for p in preds
+    )
+
+    if all_not_enough:
+        days_so_far = min(7, max((int(p.get("approved_days") or 0) for p in preds), default=0))
+        warmup_msg = (
+            f"SmartStock needs 7 days of approved entries before it can advise. "
+            f"{days_so_far} of 7 days so far."
+        )
+        advice = {
+            "source": "template",
+            "text": f"- {warmup_msg}",
+            "bullets": [warmup_msg],
+            "label": ADVICE_LABEL,
+        }
+    else:
+        orders_data = format_orders_payload(compute_restaurant_orders(g.db, g.restaurant, for_date))
+        context = build_advice_payload(for_date.isoformat(), preds_data, orders_data)
+        advice = generate_advice(context)
 
     row = Insight(
         restaurant_id=rid,

@@ -243,3 +243,40 @@ def test_cross_restaurant_import_forbidden_and_approved_protected(client, world)
     assert comm.status_code == 200
     assert comm.get_json()["saved_count"] == 0
     assert comm.get_json()["skipped_count"] == 1
+
+
+def test_staff_import_preview_includes_items_without_costs_and_allows_reassignment(client, world):
+    staff_headers = auth_header(world["tokens"]["staff1"])
+    r1_id = world["restaurants"]["r1"]
+    chicken_id = world["items"]["r1_chicken"]
+    today_s = _today_ist().isoformat()
+
+    csv_bytes = (
+        "date,item,opening,delivered,closing,wasted\n"
+        f"{today_s},unknown_poultry,5,15,2,1\n"
+    ).encode("utf-8")
+
+    prev = client.post(
+        f"/api/restaurants/{r1_id}/imports",
+        headers=staff_headers,
+        data={"file": (BytesIO(csv_bytes), "staff_upload.csv")},
+        content_type="multipart/form-data",
+    )
+    assert prev.status_code == 201, prev.get_json()
+    body = prev.get_json()
+    assert "items" in body
+    assert len(body["items"]) >= 2
+    for it in body["items"]:
+        assert {"id", "name", "unit"} <= set(it.keys())
+        assert "cost_per_unit" not in it
+
+    # Staff reassigns the unmatched row using the item id returned in preview
+    rows = body["import"]["rows"]
+    rows[0]["item_id"] = chicken_id
+    comm = client.post(
+        f"/api/restaurants/{r1_id}/imports/{body['import']['id']}/commit",
+        headers=staff_headers,
+        json={"rows": rows},
+    )
+    assert comm.status_code == 200
+    assert comm.get_json()["saved_count"] == 1

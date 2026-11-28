@@ -2,7 +2,7 @@
 
 from datetime import date, timedelta
 from backend.db import SessionLocal
-from backend.models import EntryCorrection
+from backend.models import AuditLog, EntryCorrection
 from tests.conftest import auth_header
 
 
@@ -166,3 +166,40 @@ def test_staff_blocked_on_past_date_post_while_manager_allowed(client, world):
     mgr_resp = client.post(f"/api/restaurants/{r1}/entries", headers=mgr_h, json=payload)
     assert mgr_resp.status_code == 201
     assert mgr_resp.get_json()["entries"][0]["consumption"] == 30.0
+
+
+def test_daily_entry_saves_and_staff_edits_write_audit_logs_and_return_today(client, world):
+    r1 = world["restaurants"]["r1"]
+    chicken_id = world["items"]["r1_chicken"]
+    staff_h = auth_header(world["tokens"]["staff1"])
+    mgr_h = auth_header(world["tokens"]["mgr1"])
+
+    get_resp = client.get(f"/api/restaurants/{r1}/entries?date={world['today']}", headers=staff_h)
+    assert get_resp.status_code == 200
+    assert get_resp.get_json()["today"] == world["today"]
+
+    save_resp = client.post(
+        f"/api/restaurants/{r1}/entries",
+        headers=staff_h,
+        json={
+            "entry_date": world["today"],
+            "entries": [{"item_id": chicken_id, "opening": 5.0, "delivered": 30.0, "closing": 4.0, "wasted": 1.0}],
+        },
+    )
+    assert save_resp.status_code == 201
+    entry_id = save_resp.get_json()["entries"][0]["id"]
+
+    edit_resp = client.put(
+        f"/api/entries/{entry_id}",
+        headers=staff_h,
+        json={"closing": 3.0, "wasted": 1.0},
+    )
+    assert edit_resp.status_code == 200
+
+    audit_resp = client.get(f"/api/restaurants/{r1}/audit", headers=mgr_h)
+    assert audit_resp.status_code == 200
+    logs = audit_resp.get_json()["logs"]
+    assert any(l["action"] == "entries_saved" and l["entity"] == "daily_entries" for l in logs)
+    updated_logs = [l for l in logs if l["action"] == "entry_updated" and l["entity_id"] == entry_id]
+    assert len(updated_logs) >= 1
+    assert updated_logs[0]["detail"]["changes"]["closing"] == {"old": 4.0, "new": 3.0}

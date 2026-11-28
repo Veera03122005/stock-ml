@@ -534,7 +534,15 @@ def upload_import_preview(rid: int):
     g.db.commit()
     g.db.refresh(imp)
 
-    return jsonify({"import": _serialize_import(imp, preview_rows)}), 201
+    return (
+        jsonify(
+            {
+                "import": _serialize_import(imp, preview_rows),
+                "items": [{"id": it.id, "name": it.name, "unit": it.unit} for it in items],
+            }
+        ),
+        201,
+    )
 
 
 @imports_bp.post("/api/restaurants/<int:rid>/imports/<int:import_id>/commit")

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Calendar, CloudRain, Info, Sun } from "lucide-react";
+import { Calendar, CloudRain, Info, Loader2, Sun } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { TodayPrepCard } from "../components/TodayPrepCard";
 import { useAuth } from "../context/AuthContext";
@@ -16,15 +16,32 @@ export function PredictionsPage() {
   const { selectedRid } = useAuth();
   const [targetDate, setTargetDate] = useState(tomorrowIso);
   const [data, setData] = useState<PredictionsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!selectedRid) return;
+    if (!selectedRid) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
     setErr(null);
+    setData(null);
     api
       .getPredictions(selectedRid, targetDate)
-      .then(setData)
-      .catch((e) => setErr(e instanceof ApiError ? e.message : "Failed to load predictions."));
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setErr(e instanceof ApiError ? e.message : "Failed to load predictions.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedRid, targetDate]);
 
   const modelBadge = (model: string) => {
@@ -56,7 +73,27 @@ export function PredictionsPage() {
 
       {err && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{err}</div>}
 
-      {data && (
+      {loading ? (
+        <div className="space-y-2.5" aria-busy="true">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 flex items-center gap-2 text-xs text-slate-600">
+            <Loader2 className="w-4 h-4 animate-spin text-emerald-600 shrink-0" />
+            <span>Loading predictions...</span>
+          </div>
+          {[0, 1, 2].map((k) => (
+            <div key={k} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 animate-pulse">
+              <div className="flex justify-between">
+                <div className="h-4 w-28 bg-slate-200 rounded" />
+                <div className="h-4 w-16 bg-slate-200 rounded-full" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="h-12 bg-slate-100 rounded-xl" />
+                <div className="h-12 bg-slate-100 rounded-xl" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        data && (
         <>
           {data.has_pending_today && (
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5 flex items-center gap-2">
@@ -128,6 +165,7 @@ export function PredictionsPage() {
             )}
           </div>
         </>
+      )
       )}
     </div>
   );

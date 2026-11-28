@@ -49,11 +49,33 @@ def test_build_advice_payload_strips_all_cost_fields():
 
 
 def test_insights_endpoint_template_fallback_and_db_caching(client, world, monkeypatch):
+    from datetime import date, timedelta
+    from backend.db import SessionLocal
+    from backend.models import DailyEntry, Item
+
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     r1 = world["restaurants"]["r1"]
     mgr_h = auth_header(world["tokens"]["mgr1"])
+    today = date.fromisoformat(world["today"])
+    tomorrow = (today + timedelta(days=1)).isoformat()
 
-    resp1 = client.get(f"/api/restaurants/{r1}/insights?date={world['today']}", headers=mgr_h)
+    db = SessionLocal()
+    try:
+        items = db.query(Item).filter(Item.restaurant_id == r1).all()
+        for off in range(2, 10):
+            d = today - timedelta(days=off)
+            for it in items:
+                db.add(DailyEntry(
+                    restaurant_id=r1, item_id=it.id, entry_date=d,
+                    opening=4.0, delivered=20.0, closing=4.0, wasted=0.5, consumption=19.5,
+                    status="approved", entered_by=world["users"]["staff1"], entered_by_role="staff",
+                    approved_by=world["users"]["mgr1"],
+                ))
+        db.commit()
+    finally:
+        db.close()
+
+    resp1 = client.get(f"/api/restaurants/{r1}/insights?date={tomorrow}", headers=mgr_h)
     assert resp1.status_code == 200
     body1 = resp1.get_json()
     assert body1["source"] == "template"
@@ -62,10 +84,106 @@ def test_insights_endpoint_template_fallback_and_db_caching(client, world, monke
 
     # Second call reads from insights cache even if generate_advice were unavailable
     with patch("backend.routes.insights.generate_advice") as mock_gen:
-        resp2 = client.get(f"/api/restaurants/{r1}/insights?date={world['today']}", headers=mgr_h)
+        resp2 = client.get(f"/api/restaurants/{r1}/insights?date={tomorrow}", headers=mgr_h)
         assert resp2.status_code == 200
         assert resp2.get_json()["text"] == body1["text"]
         assert mock_gen.call_count == 0
+
+
+def _assert_no_null_or_empty(obj, path="root"):
+    if obj is None:
+        raise AssertionError(f"Found None at {path}")
+    if isinstance(obj, str) and not obj.strip():
+        raise AssertionError(f"Found empty string at {path}")
+    if isinstance(obj, dict):
+        assert len(obj) > 0, f"Found empty dict at {path}"
+        for k, v in obj.items():
+            _assert_no_null_or_empty(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        assert len(obj) > 0, f"Found empty list at {path}"
+        for i, v in enumerate(obj):
+            _assert_no_null_or_empty(v, f"{path}[{i}]")
+
+
+def test_gemini_skipped_when_all_not_enough_data_and_no_nulls_in_prompt(client, world, monkeypatch):
+    from datetime import date, timedelta
+    from backend.db import SessionLocal
+    from backend.models import DailyEntry, Item
+
+    r1 = world["restaurants"]["r1"]
+    mgr_h = auth_header(world["tokens"]["mgr1"])
+    today = date.fromisoformat(world["today"])
+    tomorrow = (today + timedelta(days=1)).isoformat()
+
+    # Seed only 3 approved days (< 7 days needed) -> all items remain "not enough data"
+    db = SessionLocal()
+    try:
+        items = db.query(Item).filter(Item.restaurant_id == r1).all()
+        for off in range(2, 5):
+            d = today - timedelta(days=off)
+            for it in items:
+                db.add(DailyEntry(
+                    restaurant_id=r1, item_id=it.id, entry_date=d,
+                    opening=4.0, delivered=20.0, closing=4.0, wasted=0.5, consumption=19.5,
+                    status="approved", entered_by=world["users"]["staff1"], entered_by_role="staff",
+                    approved_by=world["users"]["mgr1"],
+                ))
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-live-key")
+    with patch("google.genai.Client") as mock_client:
+        resp = client.get(f"/api/restaurants/{r1}/insights?date={tomorrow}", headers=mgr_h)
+        assert resp.status_code == 200
+        assert mock_client.call_count == 0
+    body = resp.get_json()
+    assert body["source"] == "template"
+    # world already has 1 approved entry on today for Rice + 3 seeded days = 4 of 7
+    assert "SmartStock needs 7 days of approved entries before it can advise. 4 of 7 days so far." in body["text"]
+
+    # When one item has predictions and another is "not enough data" (plus null weather/holiday fields),
+    # build_advice_payload and generate_advice must strip every null/empty field before Gemini call
+    ctx = build_advice_payload(
+        tomorrow,
+        {
+            "predictions": [
+                {
+                    "item_name": "Chicken",
+                    "unit": "kg",
+                    "model": "ma7",
+                    "predicted_consumption": 30.0,
+                    "predicted_waste": 1.5,
+                    "prep_less_qty": 1.5,
+                },
+                {
+                    "item_name": "Eggs",
+                    "unit": "pcs",
+                    "model": "none",
+                    "predicted_consumption": None,
+                    "predicted_waste": None,
+                    "prep_less_qty": None,
+                },
+            ],
+            "weather": {"temp_max": None, "precipitation": None, "heavy_rain": False},
+            "holiday": {"is_holiday": False, "name": None, "type": "none", "days_to_next_holiday": None},
+        },
+        {"orders": []},
+    )
+    _assert_no_null_or_empty(ctx)
+    assert [x["item"] for x in ctx["expected demand and prep adjustments"]] == ["Chicken"]
+    assert "recommended orders" not in ctx
+
+    fake_resp = SimpleNamespace(
+        text="- Stock Chicken normally.\n- Prep 1.5 kg less Chicken.\n- Steady day.\n- Track Eggs daily."
+    )
+    with patch("google.genai.Client") as mock_client:
+        mock_client.return_value.models.generate_content.return_value = fake_resp
+        out = generate_advice(ctx, api_key="fake-live-key")
+        assert out["source"] == "gemini"
+        sent_json = mock_client.return_value.models.generate_content.call_args.kwargs["contents"]
+        import json as _json
+        _assert_no_null_or_empty(_json.loads(sent_json))
 
 
 def test_gemini_client_used_when_key_present_and_falls_back_on_error():
@@ -284,6 +402,13 @@ def test_advice_payload_matches_orders_display_rounding_and_invalidation(client,
         db.commit()
     finally:
         db.close()
+
+    from backend.external import weather as _weather_mod
+    monkeypatch.setattr(
+        _weather_mod,
+        "get_forecast_weather",
+        lambda *a, **kw: {tomorrow: {"temp_max": 31.0, "precipitation": 2.5, "heavy_rain": False}},
+    )
 
     orders_resp = client.get(f"/api/restaurants/{r1}/orders?date={tomorrow}", headers=owner_h)
     preds_resp = client.get(f"/api/restaurants/{r1}/predictions?date={tomorrow}", headers=owner_h)

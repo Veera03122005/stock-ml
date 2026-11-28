@@ -281,7 +281,7 @@ export const api = {
     return request(`/api/users/${uid}`, { method: "PATCH", body: JSON.stringify(payload) });
   },
 
-  async listEntries(rid: number, params: { date?: string; from?: string; to?: string; item?: number } = {}): Promise<{ entries: DailyEntry[]; items_meta: ItemMeta[] }> {
+  async listEntries(rid: number, params: { date?: string; from?: string; to?: string; item?: number } = {}): Promise<{ entries: DailyEntry[]; items_meta: ItemMeta[]; today?: string }> {
     if (memUseMocks) {
       return { entries: MOCK_ENTRIES, items_meta: params.date ? MOCK_ITEMS_META : [] };
     }

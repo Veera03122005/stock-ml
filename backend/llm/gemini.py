@@ -17,7 +17,8 @@ SYSTEM_PROMPT = (
 ADVICE_LABEL = "AI advice (Gemini) — based on SmartStock's predictions"
 
 
-def _strip_costs_recursive(obj: Any) -> Any:
+def _sanitize_advice_data(obj: Any) -> Any:
+    """Recursively strip cost fields and any null/empty values from advice payloads."""
     forbidden = {
         "cost_per_unit",
         "order_value",
@@ -27,10 +28,38 @@ def _strip_costs_recursive(obj: Any) -> Any:
         "total_cost",
     }
     if isinstance(obj, dict):
-        return {k: _strip_costs_recursive(v) for k, v in obj.items() if k not in forbidden}
+        cleaned: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k in forbidden:
+                continue
+            cv = _sanitize_advice_data(v)
+            if cv is None:
+                continue
+            if isinstance(cv, str) and not cv.strip():
+                continue
+            if isinstance(cv, (list, dict)) and len(cv) == 0:
+                continue
+            cleaned[k] = cv
+        return cleaned
     if isinstance(obj, list):
-        return [_strip_costs_recursive(x) for x in obj]
+        items = []
+        for x in obj:
+            cx = _sanitize_advice_data(x)
+            if cx is None:
+                continue
+            if isinstance(cx, str) and not cx.strip():
+                continue
+            if isinstance(cx, (list, dict)) and len(cx) == 0:
+                continue
+            items.append(cx)
+        return items
+    if isinstance(obj, str):
+        return obj.strip()
     return obj
+
+
+def _strip_costs_recursive(obj: Any) -> Any:
+    return _sanitize_advice_data(obj)
 
 
 def build_advice_payload(
@@ -38,33 +67,55 @@ def build_advice_payload(
     predictions_data: dict,
     orders_data: dict,
 ) -> dict:
-    """Build sanitized, cost-free context JSON for Gemini/template advice."""
+    """Build sanitized, cost-free, null-free context JSON for Gemini/template advice."""
     preds = predictions_data.get("predictions") or []
     orders = orders_data.get("orders") or []
 
-    order_lines = [
-        {
+    order_lines = []
+    for o in orders:
+        if (o.get("order_qty") or 0) <= 0:
+            continue
+        line: dict[str, Any] = {
             "item": o["item_name"],
             "unit": o["unit"],
             "quantity": round_display_qty(o["order_qty"], o["unit"], step_half_kg=True),
             "days covered": o["cover_days"],
-            "notes": o.get("reason", ""),
         }
-        for o in orders
-        if (o.get("order_qty") or 0) > 0
-    ]
+        notes = str(o.get("reason") or "").strip()
+        if notes:
+            line["notes"] = notes
+        order_lines.append(line)
 
-    prep_less = [
-        {
+    forecast_lines = []
+    prep_less = []
+    for p in preds:
+        if p.get("model") == "none" or p.get("predicted_consumption") is None:
+            continue
+        exp_cons = round_display_qty(p["predicted_consumption"], p["unit"])
+        exp_waste = round_display_qty(p.get("predicted_waste"), p["unit"])
+        reduce_prep = round_display_qty(p.get("prep_less_qty"), p["unit"], step_half_kg=True)
+        item_entry: dict[str, Any] = {
             "item": p["item_name"],
             "unit": p["unit"],
-            "expected consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
-            "expected waste": round_display_qty(p["predicted_waste"], p["unit"]),
-            "reduce prep by": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
+            "model": p["model"],
+            "expected consumption": exp_cons,
         }
-        for p in preds
-        if p.get("predicted_waste") is not None and (p.get("prep_less_qty") or 0) > 0
-    ]
+        if exp_waste is not None:
+            item_entry["expected waste"] = exp_waste
+        if reduce_prep is not None:
+            item_entry["reduce prep by"] = reduce_prep
+        forecast_lines.append(item_entry)
+
+        if p.get("predicted_waste") is not None and (p.get("prep_less_qty") or 0) > 0:
+            prep_less.append(
+                {
+                    "item": p["item_name"],
+                    "unit": p["unit"],
+                    "expected consumption": exp_cons,
+                    "expected waste": exp_waste,
+                    "reduce prep by": reduce_prep,
+                }
+            )
 
     rising_waste = sorted(
         prep_less,
@@ -74,37 +125,31 @@ def build_advice_payload(
 
     w_raw = predictions_data.get("weather") or {}
     h_raw = predictions_data.get("holiday") or {}
-    weather_plain = {
-        "max temperature (°C)": w_raw.get("temp_max"),
-        "rain (mm)": w_raw.get("precipitation", 0),
-        "heavy rain expected": bool(w_raw.get("heavy_rain")),
-    }
-    holiday_plain = {
-        "is holiday": bool(h_raw.get("is_holiday")),
-        "holiday name": h_raw.get("name"),
-        "holiday demand type": h_raw.get("type"),
-        "days to next holiday": h_raw.get("days_to_next_holiday"),
-    }
+    weather_plain: dict[str, Any] = {}
+    if w_raw.get("temp_max") is not None:
+        weather_plain["max temperature (°C)"] = w_raw["temp_max"]
+    if w_raw.get("precipitation") is not None:
+        weather_plain["rain (mm)"] = w_raw["precipitation"]
+    if weather_plain or w_raw.get("heavy_rain"):
+        weather_plain["heavy rain expected"] = bool(w_raw.get("heavy_rain"))
+
+    holiday_plain: dict[str, Any] = {"is holiday": bool(h_raw.get("is_holiday"))}
+    if h_raw.get("name"):
+        holiday_plain["holiday name"] = str(h_raw["name"]).strip()
+    if h_raw.get("type") and str(h_raw.get("type")).strip() != "none":
+        holiday_plain["holiday demand type"] = str(h_raw["type"]).strip()
+    if h_raw.get("days_to_next_holiday") is not None:
+        holiday_plain["days to next holiday"] = h_raw["days_to_next_holiday"]
 
     payload = {
         "date": for_date,
         "recommended orders": order_lines,
-        "expected demand and prep adjustments": [
-            {
-                "item": p["item_name"],
-                "unit": p["unit"],
-                "model": p["model"],
-                "expected consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
-                "expected waste": round_display_qty(p["predicted_waste"], p["unit"]),
-                "reduce prep by": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
-            }
-            for p in preds
-        ],
+        "expected demand and prep adjustments": forecast_lines,
         "highest waste risk items": rising_waste,
         "weather forecast": weather_plain,
         "holiday context": holiday_plain,
     }
-    return _strip_costs_recursive(payload)
+    return _sanitize_advice_data(payload)
 
 
 def _template_bullets(context: dict) -> list[str]:
@@ -173,11 +218,18 @@ def _parse_bullets(raw_text: str) -> list[str]:
 
 def generate_advice(context: dict, api_key: str | None = None) -> dict:
     """Generate 4 concise manager bullets via Gemini, falling back to deterministic template."""
-    safe_context = _strip_costs_recursive(context)
+    safe_context = _sanitize_advice_data(context)
+    has_signal = bool(
+        safe_context.get("recommended orders")
+        or safe_context.get("orders_to_place")
+        or safe_context.get("expected demand and prep adjustments")
+        or safe_context.get("highest waste risk items")
+        or safe_context.get("rising_waste_items")
+    )
     key = (api_key if api_key is not None else (os.getenv("GEMINI_API_KEY") or Config.GEMINI_API_KEY or "")).strip()
     model_name = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-3-flash-preview").strip()
 
-    if key:
+    if key and has_signal:
         try:
             from google import genai
             from google.genai import types

@@ -1,20 +1,37 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Calendar, CloudRain, Printer, Sun, Utensils } from "lucide-react";
+import { AlertTriangle, Calendar, CloudRain, Loader2, Printer, Sun, Utensils } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { formatQty } from "../lib/format";
 import type { PrepPlanResponse } from "../types";
 
 export function TodayPrepCard({ rid }: { rid: number | null }) {
   const [plan, setPlan] = useState<PrepPlanResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!rid) return;
+    if (!rid) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
     setErr(null);
+    setPlan(null);
     api
       .getPrepPlan(rid)
-      .then(setPlan)
-      .catch((e) => setErr(e instanceof ApiError ? e.message : "Could not load today's prep plan."));
+      .then((res) => {
+        if (!cancelled) setPlan(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setErr(e instanceof ApiError ? e.message : "Could not load today's prep plan.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [rid]);
 
   if (!rid) return null;
@@ -51,7 +68,25 @@ export function TodayPrepCard({ rid }: { rid: number | null }) {
 
       {err && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2">{err}</div>}
 
-      {plan && (
+      {loading ? (
+        <div className="space-y-2" aria-busy="true">
+          <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+            <span>Loading today&apos;s prep plan...</span>
+          </div>
+          {[0, 1].map((k) => (
+            <div key={k} className="rounded-xl border border-slate-200 bg-slate-50/40 p-2.5 space-y-2 animate-pulse">
+              <div className="h-3.5 w-28 bg-slate-200 rounded" />
+              <div className="grid grid-cols-3 gap-1.5">
+                <div className="h-9 bg-slate-200/70 rounded-lg" />
+                <div className="h-9 bg-slate-200/70 rounded-lg" />
+                <div className="h-9 bg-slate-200/70 rounded-lg" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        plan && (
         <>
           <div className="flex flex-wrap gap-1.5 text-[11px]">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
@@ -144,6 +179,7 @@ export function TodayPrepCard({ rid }: { rid: number | null }) {
             </div>
           )}
         </>
+      )
       )}
     </section>
   );
