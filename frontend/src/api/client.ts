@@ -11,12 +11,15 @@ import type {
   InsightsResponse,
   Item,
   ItemMeta,
+  OrderMessagesResponse,
   OrdersResponse,
   PredictionsResponse,
   PrepPlanResponse,
+  PurchaseOrderRecord,
   ReportSummaryResponse,
   Restaurant,
   Role,
+  Supplier,
   User,
 } from "../types";
 import {
@@ -430,6 +433,41 @@ export const api = {
   async dismissAlert(rid: number, key: string, date?: string): Promise<{ dismissed: boolean; alert_key: string; date: string }> {
     return request(`/api/restaurants/${rid}/alerts/${encodeURIComponent(key)}/dismiss${date ? `?date=${encodeURIComponent(date)}` : ""}`, {
       method: "POST",
+    });
+  },
+
+  async listSuppliers(rid: number, includeInactive = false): Promise<{ suppliers: Supplier[] }> {
+    return request(`/api/restaurants/${rid}/suppliers?include_inactive=${includeInactive}`);
+  },
+
+  async createSupplier(rid: number, payload: { name: string; phone?: string; whatsapp_phone?: string; notes?: string }): Promise<{ supplier: Supplier }> {
+    return request(`/api/restaurants/${rid}/suppliers`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async updateSupplier(rid: number, sid: number, payload: Partial<Supplier>): Promise<{ supplier: Supplier }> {
+    return request(`/api/restaurants/${rid}/suppliers/${sid}`, { method: "PUT", body: JSON.stringify(payload) });
+  },
+
+  async getOrderMessages(rid: number, date?: string): Promise<OrderMessagesResponse> {
+    return request(`/api/restaurants/${rid}/orders/messages${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+  },
+
+  async listPurchaseOrders(rid: number): Promise<{ purchase_orders: PurchaseOrderRecord[] }> {
+    return request(`/api/restaurants/${rid}/purchase-orders`);
+  },
+
+  async createPurchaseOrder(
+    rid: number,
+    payload: {
+      supplier_id: number | null;
+      for_date: string;
+      channel: "whatsapp" | "sms" | "copy";
+      lines: Array<{ item_id: number; item_name?: string; unit?: string; qty: number }>;
+    },
+  ): Promise<{ purchase_order: PurchaseOrderRecord }> {
+    return request(`/api/restaurants/${rid}/purchase-orders`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
   },
 };

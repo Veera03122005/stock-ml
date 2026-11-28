@@ -10,7 +10,7 @@ from backend.auth.access import (
     require_restaurant_access,
     require_role,
 )
-from backend.models import AuditLog, Item
+from backend.models import AuditLog, Item, Supplier
 
 items_bp = Blueprint("items", __name__)
 
@@ -24,6 +24,8 @@ def _serialize_item(item: Item) -> dict:
         "shelf_life_days": item.shelf_life_days,
         "delivery_gap_days": item.delivery_gap_days,
         "cost_per_unit": item.cost_per_unit,
+        "supplier_id": item.supplier_id,
+        "supplier_name": item.supplier.name if item.supplier else None,
         "is_active": item.is_active,
     }
 
@@ -65,6 +67,18 @@ def create_item(rid: int):
             400,
         )
 
+    supplier_id = data.get("supplier_id")
+    if supplier_id is not None and supplier_id != "":
+        try:
+            supplier_id = int(supplier_id)
+        except (TypeError, ValueError):
+            return error_response("VALIDATION_ERROR", "Invalid supplier_id.", 400)
+        sup = g.db.query(Supplier).filter(Supplier.id == supplier_id, Supplier.restaurant_id == rid).first()
+        if not sup:
+            return error_response("NOT_FOUND", "Supplier not found in this restaurant.", 404)
+    else:
+        supplier_id = None
+
     item = Item(
         restaurant_id=rid,
         name=name,
@@ -72,6 +86,7 @@ def create_item(rid: int):
         shelf_life_days=shelf_life,
         delivery_gap_days=delivery_gap,
         cost_per_unit=cost,
+        supplier_id=supplier_id,
         is_active=True,
     )
     g.db.add(item)
@@ -129,6 +144,19 @@ def update_item(rid: int, item_id: int):
         item.cost_per_unit = val
     if "is_active" in data:
         item.is_active = bool(data["is_active"])
+    if "supplier_id" in data:
+        raw_sid = data.get("supplier_id")
+        if raw_sid is None or raw_sid == "":
+            item.supplier_id = None
+        else:
+            try:
+                sid = int(raw_sid)
+            except (TypeError, ValueError):
+                return error_response("VALIDATION_ERROR", "Invalid supplier_id.", 400)
+            sup = g.db.query(Supplier).filter(Supplier.id == sid, Supplier.restaurant_id == rid).first()
+            if not sup:
+                return error_response("NOT_FOUND", "Supplier not found in this restaurant.", 404)
+            item.supplier_id = sid
 
     g.db.add(
         AuditLog(

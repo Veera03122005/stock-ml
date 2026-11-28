@@ -1,8 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { ShoppingCart, Sparkles } from "lucide-react";
+import { CheckCircle2, Copy, MessageCircle, Send, ShoppingCart, Sparkles, Truck } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import type { InsightsResponse, OrdersResponse } from "../types";
+import type {
+  InsightsResponse,
+  OrderMessageGroup,
+  OrdersResponse,
+  PurchaseOrderRecord,
+} from "../types";
 
 function tomorrowIso() {
   const d = new Date();
@@ -11,24 +16,92 @@ function tomorrowIso() {
 }
 
 export function OrdersPage() {
-  const { selectedRid, user } = useAuth();
+  const { selectedRid, selectedRestaurant, user } = useAuth();
   const [forDate, setForDate] = useState(tomorrowIso);
   const [ordersData, setOrdersData] = useState<OrdersResponse | null>(null);
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
+  const [showSendPanel, setShowSendPanel] = useState(false);
+  const [groups, setGroups] = useState<OrderMessageGroup[]>([]);
+  const [history, setHistory] = useState<PurchaseOrderRecord[]>([]);
+  const [sentBanner, setSentBanner] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedRid) return;
     setErr(null);
-    Promise.all([api.getOrders(selectedRid, forDate), api.getInsights(selectedRid, forDate)])
-      .then(([o, ins]) => {
+    Promise.all([
+      api.getOrders(selectedRid, forDate),
+      api.getInsights(selectedRid, forDate),
+      api.getOrderMessages(selectedRid, forDate),
+      api.listPurchaseOrders(selectedRid),
+    ])
+      .then(([o, ins, msgs, pos]) => {
         setOrdersData(o);
         setInsights(ins);
+        setGroups(msgs.groups);
+        setHistory(pos.purchase_orders);
       })
       .catch((e) => setErr(e instanceof ApiError ? e.message : "Failed to load order list."));
   }, [selectedRid, forDate]);
 
   const isOwner = user?.role === "owner";
+
+  const formatMessage = (g: OrderMessageGroup) => {
+    const restName = selectedRestaurant?.name || "Restaurant";
+    const greeting = g.supplier_name !== "No supplier set" ? `Hi ${g.supplier_name}` : "Hello";
+    const bullets = g.lines.map((ln) => `• ${ln.item_name} – ${ln.order_qty} ${ln.unit}`).join("\n");
+    return `${greeting}, order from ${restName} for ${forDate}:\n${bullets}\nPlease confirm. – ${user?.name || "Manager"}`;
+  };
+
+  const updateLineQty = (supplierId: number | null, itemId: number, qty: number) => {
+    setGroups((prev) =>
+      prev.map((g) => {
+        if (g.supplier_id !== supplierId) return g;
+        const lines = g.lines.map((ln) =>
+          ln.item_id === itemId ? { ...ln, order_qty: Math.max(0, qty) } : ln,
+        );
+        const updated = { ...g, lines };
+        updated.message = formatMessage(updated);
+        return updated;
+      }),
+    );
+  };
+
+  const handleSendChannel = async (g: OrderMessageGroup, channel: "whatsapp" | "sms" | "copy") => {
+    if (!selectedRid) return;
+    setErr(null);
+    const text = formatMessage(g);
+    try {
+      if (channel === "copy" && navigator.clipboard) {
+        await navigator.clipboard.writeText(text).catch(() => {});
+      } else if (channel === "whatsapp") {
+        const digits = (g.whatsapp_phone || g.phone || "").replace(/\D/g, "");
+        const waUrl = digits
+          ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+          : `https://wa.me/?text=${encodeURIComponent(text)}`;
+        window.open(waUrl, "_blank", "noopener");
+      } else if (channel === "sms") {
+        const num = (g.phone || g.whatsapp_phone || "").replace(/[^\d+]/g, "");
+        window.location.href = `sms:${num}?body=${encodeURIComponent(text)}`;
+      }
+
+      const res = await api.createPurchaseOrder(selectedRid, {
+        supplier_id: g.supplier_id,
+        for_date: forDate,
+        channel,
+        lines: g.lines.map((ln) => ({
+          item_id: ln.item_id,
+          item_name: ln.item_name,
+          unit: ln.unit,
+          qty: ln.order_qty,
+        })),
+      });
+      setHistory((prev) => [res.purchase_order, ...prev]);
+      setSentBanner(`Recorded ${channel.toUpperCase()} order for ${g.supplier_name}.`);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Could not record purchase order.");
+    }
+  };
 
   return (
     <div className="space-y-3.5">
@@ -46,6 +119,12 @@ export function OrdersPage() {
       </div>
 
       {err && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{err}</div>}
+      {sentBanner && (
+        <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 flex items-center gap-1.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{sentBanner}</span>
+        </div>
+      )}
 
       {/* Gemini Advice Card */}
       {insights && (
@@ -75,6 +154,95 @@ export function OrdersPage() {
         </div>
       )}
 
+      {/* Send to suppliers CTA */}
+      <button
+        type="button"
+        onClick={() => setShowSendPanel((v) => !v)}
+        className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-emerald-700"
+      >
+        <Send className="w-4 h-4" />
+        {showSendPanel ? "Hide supplier messages" : `Send to suppliers (${groups.length})`}
+      </button>
+
+      {showSendPanel && (
+        <div className="space-y-3">
+          {groups.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 text-xs text-slate-500">
+              No positive order quantities needed for {forDate}.
+            </div>
+          ) : (
+            groups.map((g) => (
+              <div
+                key={g.supplier_id ?? "none"}
+                className="rounded-2xl border border-emerald-200 bg-white p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="text-sm font-bold text-slate-900">{g.supplier_name}</span>
+                  </div>
+                  {(g.whatsapp_phone || g.phone) && (
+                    <span className="text-[11px] text-slate-500">{g.whatsapp_phone || g.phone}</span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  {g.lines.map((ln) => (
+                    <div key={ln.item_id} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-700 font-medium">{ln.item_name}</span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={ln.order_qty}
+                          onChange={(e) =>
+                            updateLineQty(g.supplier_id, ln.item_id, Number(e.target.value || 0))
+                          }
+                          className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs text-right"
+                        />
+                        <span className="text-slate-500 w-7">{ln.unit}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <pre className="whitespace-pre-wrap rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-[11px] text-slate-700 font-sans">
+                  {formatMessage(g)}
+                </pre>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleSendChannel(g, "whatsapp")}
+                    className="py-2 rounded-xl bg-emerald-600 text-white text-[11px] font-semibold flex items-center justify-center gap-1 hover:bg-emerald-700"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSendChannel(g, "sms")}
+                    className="py-2 rounded-xl bg-sky-600 text-white text-[11px] font-semibold flex items-center justify-center gap-1 hover:bg-sky-700"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    SMS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSendChannel(g, "copy")}
+                    className="py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1 hover:bg-slate-50"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       {ordersData && (
         <div className="space-y-2.5">
           {ordersData.orders.map((o) => (
@@ -97,6 +265,25 @@ export function OrdersPage() {
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {history.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2">
+          <div className="text-xs font-bold text-slate-800">Purchase Order History</div>
+          <div className="space-y-1.5">
+            {history.slice(0, 8).map((po) => (
+              <div key={po.id} className="flex items-center justify-between text-[11px] border-t border-slate-100 pt-1.5">
+                <div>
+                  <span className="font-semibold text-slate-800">{po.supplier_name}</span>
+                  <span className="text-slate-500"> · {po.for_date} · {po.channel.toUpperCase()}</span>
+                </div>
+                <span className="text-slate-600">
+                  {po.lines.map((l) => `${l.item_name}: ${l.qty}${l.unit}`).join(", ")}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

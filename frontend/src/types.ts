@@ -39,6 +39,8 @@ export interface Item {
   shelf_life_days: number;
   delivery_gap_days: number;
   cost_per_unit?: number;
+  supplier_id?: number | null;
+  supplier_name?: string | null;
   is_active: boolean;
 }
 
@@ -277,4 +279,47 @@ export interface AlertsResponse {
   date: string;
   count: number;
   alerts: AlertItem[];
+}
+
+export interface Supplier {
+  id: number;
+  restaurant_id: number;
+  name: string;
+  phone: string | null;
+  whatsapp_phone: string | null;
+  notes: string | null;
+  is_active: boolean;
+}
+
+export interface OrderMessageGroup {
+  supplier_id: number | null;
+  supplier_name: string;
+  phone: string | null;
+  whatsapp_phone: string | null;
+  lines: Array<{
+    item_id: number;
+    item_name: string;
+    unit: string;
+    order_qty: number;
+  }>;
+  message: string;
+}
+
+export interface OrderMessagesResponse {
+  restaurant_id: number;
+  for_date: string;
+  groups: OrderMessageGroup[];
+}
+
+export interface PurchaseOrderRecord {
+  id: number;
+  restaurant_id: number;
+  supplier_id: number | null;
+  supplier_name: string;
+  for_date: string;
+  channel: "whatsapp" | "sms" | "copy";
+  lines: Array<{ item_id: number; item_name: string; unit: string; qty: number }>;
+  sent_by: number;
+  sent_by_name: string | null;
+  sent_at: string | null;
 }

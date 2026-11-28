@@ -1,25 +1,34 @@
 import React, { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Truck } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import type { Item } from "../types";
+import type { Item, Supplier } from "../types";
 
 export function ItemsPage() {
   const { selectedRid } = useAuth();
   const [items, setItems] = useState<Item[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [name, setName] = useState("");
   const [unit, setUnit] = useState<"kg" | "L" | "pcs">("kg");
   const [shelf, setShelf] = useState("1");
   const [gap, setGap] = useState("1");
   const [cost, setCost] = useState("240");
+  const [supplierId, setSupplierId] = useState<string>("");
+
+  const [supName, setSupName] = useState("");
+  const [supPhone, setSupPhone] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const load = async () => {
     if (!selectedRid) return;
     try {
-      const res = await api.listItems(selectedRid, true);
-      setItems(res.items);
+      const [itemRes, supRes] = await Promise.all([
+        api.listItems(selectedRid, true),
+        api.listSuppliers(selectedRid, false),
+      ]);
+      setItems(itemRes.items);
+      setSuppliers(supRes.suppliers);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Failed to load items.");
     }
@@ -28,6 +37,25 @@ export function ItemsPage() {
   useEffect(() => {
     void load();
   }, [selectedRid]);
+
+  const handleCreateSupplier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRid || !supName.trim()) return;
+    setErr(null);
+    setMsg(null);
+    try {
+      await api.createSupplier(selectedRid, {
+        name: supName.trim(),
+        phone: supPhone.trim() || undefined,
+      });
+      setSupName("");
+      setSupPhone("");
+      setMsg("Supplier added.");
+      await load();
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : "Failed to create supplier.");
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,8 +69,10 @@ export function ItemsPage() {
         shelf_life_days: parseInt(shelf, 10),
         delivery_gap_days: parseInt(gap, 10),
         cost_per_unit: parseFloat(cost),
+        supplier_id: supplierId ? Number(supplierId) : null,
       });
       setName("");
+      setSupplierId("");
       setMsg("Item added.");
       await load();
     } catch (error) {
@@ -56,12 +86,51 @@ export function ItemsPage() {
     await load();
   };
 
+  const changeItemSupplier = async (item: Item, nextSid: string) => {
+    if (!selectedRid) return;
+    await api.updateItem(selectedRid, item.id, {
+      supplier_id: nextSid ? Number(nextSid) : null,
+    });
+    await load();
+  };
+
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-lg font-bold text-slate-900">Items &amp; Costs</h1>
-        <p className="text-xs text-slate-500">Define unit, shelf life, delivery gap, and cost per unit.</p>
+        <h1 className="text-lg font-bold text-slate-900">Items, Costs &amp; Suppliers</h1>
+        <p className="text-xs text-slate-500">Define unit, shelf life, delivery gap, cost per unit, and optional supplier.</p>
       </div>
+
+      {/* Suppliers Quick Setup */}
+      <form onSubmit={handleCreateSupplier} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2">
+        <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+          <Truck className="w-4 h-4 text-emerald-600" />
+          Add Supplier
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <input
+            type="text"
+            required
+            placeholder="Supplier name (e.g. Fresh Poultry)"
+            value={supName}
+            onChange={(e) => setSupName(e.target.value)}
+            className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+          />
+          <input
+            type="tel"
+            placeholder="WhatsApp / Phone"
+            value={supPhone}
+            onChange={(e) => setSupPhone(e.target.value)}
+            className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+          />
+        </div>
+        <button
+          type="submit"
+          className="w-full py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-emerald-100"
+        >
+          <Plus className="w-3.5 h-3.5" /> Add Supplier
+        </button>
+      </form>
 
       <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
         <div className="text-xs font-bold text-slate-800">Add New Item</div>
@@ -120,6 +189,21 @@ export function ItemsPage() {
               className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
             />
           </label>
+          <label className="col-span-2 text-[11px] font-medium text-slate-600">
+            Supplier (optional)
+            <select
+              value={supplierId}
+              onChange={(e) => setSupplierId(e.target.value)}
+              className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm bg-white"
+            >
+              <option value="">No supplier set</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} {s.phone ? `(${s.phone})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {msg && <div className="text-xs text-emerald-700">{msg}</div>}
@@ -135,25 +219,42 @@ export function ItemsPage() {
 
       <div className="space-y-2">
         {items.map((it) => (
-          <div key={it.id} className="bg-white border border-slate-200 rounded-2xl p-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="font-semibold text-sm text-slate-900">
-                {it.name} <span className="text-xs font-normal text-slate-500">({it.unit})</span>
+          <div key={it.id} className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-sm text-slate-900">
+                  {it.name} <span className="text-xs font-normal text-slate-500">({it.unit})</span>
+                </div>
+                <div className="text-xs text-slate-600">
+                  Shelf {it.shelf_life_days}d · Gap {it.delivery_gap_days}d
+                  {it.cost_per_unit !== undefined ? ` · ₹${it.cost_per_unit}/${it.unit}` : ""}
+                </div>
               </div>
-              <div className="text-xs text-slate-600">
-                Shelf {it.shelf_life_days}d · Gap {it.delivery_gap_days}d
-                {it.cost_per_unit !== undefined ? ` · ₹${it.cost_per_unit}/${it.unit}` : ""}
-              </div>
+              <button
+                type="button"
+                onClick={() => void toggleActive(it)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                  it.is_active ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-slate-100 border-slate-300 text-slate-600"
+                }`}
+              >
+                {it.is_active ? "Active" : "Inactive"}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void toggleActive(it)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
-                it.is_active ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-slate-100 border-slate-300 text-slate-600"
-              }`}
-            >
-              {it.is_active ? "Active" : "Inactive"}
-            </button>
+            <label className="flex items-center justify-between gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-100">
+              <span>Supplier</span>
+              <select
+                value={it.supplier_id ?? ""}
+                onChange={(e) => void changeItemSupplier(it, e.target.value)}
+                className="rounded-lg border border-slate-300 px-2 py-1 text-xs bg-white text-slate-800"
+              >
+                <option value="">No supplier set</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         ))}
       </div>

@@ -20,6 +20,7 @@ from backend.routes.predictions import predictions_bp
 from backend.routes.prep import prep_bp
 from backend.routes.reports import reports_bp
 from backend.routes.restaurants import restaurants_bp
+from backend.routes.suppliers import suppliers_bp
 from backend.routes.users import users_bp
 
 
@@ -73,6 +74,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(predictions_bp)
     app.register_blueprint(prep_bp)
     app.register_blueprint(orders_bp)
+    app.register_blueprint(suppliers_bp)
     app.register_blueprint(insights_bp)
     app.register_blueprint(reports_bp)
 
