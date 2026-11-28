@@ -73,6 +73,16 @@ def test_supplier_rbac_item_assignment_and_price_free_messages(client, world):
     assert mgr_sups.status_code == 200
     assert mgr_sups.get_json()["suppliers"][0]["name"] == "Fresh Poultry"
 
+    # Owner edits supplier phone & whatsapp_phone with country code
+    up_sup = client.put(
+        f"/api/restaurants/{rid}/suppliers/{sid}",
+        headers=owner_h,
+        json={"phone": "+91 7093348727", "whatsapp_phone": "+91 7093348727"},
+    )
+    assert up_sup.status_code == 200
+    assert up_sup.get_json()["supplier"]["phone"] == "+917093348727"
+    assert up_sup.get_json()["supplier"]["whatsapp_phone"] == "+917093348727"
+
     # Assign Chicken to Fresh Poultry
     up_item = client.put(
         f"/api/restaurants/{rid}/items/{chicken_id}",

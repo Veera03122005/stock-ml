@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Plus, Truck } from "lucide-react";
+import { Pencil, Plus, Save, Truck, X } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type { Item, Supplier } from "../types";
@@ -17,6 +17,10 @@ export function ItemsPage() {
 
   const [supName, setSupName] = useState("");
   const [supPhone, setSupPhone] = useState("");
+  const [editingSupId, setEditingSupId] = useState<number | null>(null);
+  const [editSupName, setEditSupName] = useState("");
+  const [editSupPhone, setEditSupPhone] = useState("");
+  const [editSupNotes, setEditSupNotes] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -54,6 +58,35 @@ export function ItemsPage() {
       await load();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : "Failed to create supplier.");
+    }
+  };
+
+  const startEditSupplier = (s: Supplier) => {
+    setEditingSupId(s.id);
+    setEditSupName(s.name);
+    setEditSupPhone(s.whatsapp_phone || s.phone || "");
+    setEditSupNotes(s.notes || "");
+    setErr(null);
+    setMsg(null);
+  };
+
+  const handleSaveSupplier = async (sid: number) => {
+    if (!selectedRid || !editSupName.trim()) return;
+    setErr(null);
+    setMsg(null);
+    try {
+      const cleanedPhone = editSupPhone.trim();
+      await api.updateSupplier(selectedRid, sid, {
+        name: editSupName.trim(),
+        phone: cleanedPhone || null,
+        whatsapp_phone: cleanedPhone || null,
+        notes: editSupNotes.trim() || null,
+      });
+      setEditingSupId(null);
+      setMsg("Supplier updated.");
+      await load();
+    } catch (error) {
+      setErr(error instanceof ApiError ? error.message : "Failed to update supplier.");
     }
   };
 
@@ -101,36 +134,105 @@ export function ItemsPage() {
         <p className="text-xs text-slate-500">Define unit, shelf life, delivery gap, cost per unit, and optional supplier.</p>
       </div>
 
-      {/* Suppliers Quick Setup */}
-      <form onSubmit={handleCreateSupplier} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2">
+      {/* Suppliers Section */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3">
         <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
           <Truck className="w-4 h-4 text-emerald-600" />
-          Add Supplier
+          Suppliers ({suppliers.length})
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <input
-            type="text"
-            required
-            placeholder="Supplier name (e.g. Fresh Poultry)"
-            value={supName}
-            onChange={(e) => setSupName(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
-          />
-          <input
-            type="tel"
-            placeholder="WhatsApp / Phone"
-            value={supPhone}
-            onChange={(e) => setSupPhone(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
-          />
-        </div>
-        <button
-          type="submit"
-          className="w-full py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-emerald-100"
-        >
-          <Plus className="w-3.5 h-3.5" /> Add Supplier
-        </button>
-      </form>
+
+        {suppliers.length > 0 && (
+          <div className="space-y-2">
+            {suppliers.map((s) =>
+              editingSupId === s.id ? (
+                <div key={s.id} className="rounded-xl border border-emerald-300 bg-emerald-50/40 p-2.5 space-y-2">
+                  <input
+                    type="text"
+                    value={editSupName}
+                    onChange={(e) => setEditSupName(e.target.value)}
+                    placeholder="Supplier name"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <input
+                    type="tel"
+                    value={editSupPhone}
+                    onChange={(e) => setEditSupPhone(e.target.value)}
+                    placeholder="Phone with country code (e.g. +91 7093348727)"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    value={editSupNotes}
+                    onChange={(e) => setEditSupNotes(e.target.value)}
+                    placeholder="Notes (optional)"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveSupplier(s.id)}
+                      className="flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1 hover:bg-emerald-700"
+                    >
+                      <Save className="w-3.5 h-3.5" /> Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingSupId(null)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold flex items-center gap-1 hover:bg-slate-50"
+                    >
+                      <X className="w-3.5 h-3.5" /> Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div key={s.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 truncate">{s.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {s.whatsapp_phone || s.phone || "No phone"}
+                      {s.notes ? ` · ${s.notes}` : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => startEditSupplier(s)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
+                  >
+                    <Pencil className="w-3 h-3" /> Edit
+                  </button>
+                </div>
+              ),
+            )}
+          </div>
+        )}
+
+        <form onSubmit={handleCreateSupplier} className="space-y-2 pt-2 border-t border-slate-100">
+          <div className="text-[11px] font-semibold text-slate-600">Add New Supplier</div>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="text"
+              required
+              placeholder="Supplier name"
+              value={supName}
+              onChange={(e) => setSupName(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+            />
+            <input
+              type="tel"
+              placeholder="WhatsApp / Phone"
+              value={supPhone}
+              onChange={(e) => setSupPhone(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-emerald-100"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Supplier
+          </button>
+        </form>
+      </div>
 
       <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
         <div className="text-xs font-bold text-slate-800">Add New Item</div>
