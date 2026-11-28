@@ -107,12 +107,32 @@ class RestaurantMember(Base):
     )
 
 
+class Supplier(Base):
+    __tablename__ = "suppliers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    restaurant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("restaurants.id"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    whatsapp_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    restaurant: Mapped["Restaurant"] = relationship("Restaurant")
+    items: Mapped[list["Item"]] = relationship("Item", back_populates="supplier")
+
+
 class Item(Base):
     __tablename__ = "items"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     restaurant_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("restaurants.id"), nullable=False, index=True
+    )
+    supplier_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("suppliers.id"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     unit: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -127,6 +147,9 @@ class Item(Base):
 
     restaurant: Mapped["Restaurant"] = relationship(
         "Restaurant", back_populates="items"
+    )
+    supplier: Mapped["Supplier | None"] = relationship(
+        "Supplier", back_populates="items"
     )
 
 
@@ -299,4 +322,88 @@ class AuditLog(Base):
     detail_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+
+class ImportJob(Base):
+    __tablename__ = "imports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    restaurant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("restaurants.id"), nullable=False, index=True
+    )
+    uploaded_by: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=False
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="preview")
+    rows_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    committed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("restaurant_id", "file_sha256", name="uq_imports_rest_sha256"),
+        CheckConstraint(
+            "file_type IN ('csv', 'xlsx', 'pdf', 'image')", name="ck_imports_file_type"
+        ),
+        CheckConstraint(
+            "status IN ('preview', 'committed', 'failed')", name="ck_imports_status"
+        ),
+    )
+
+
+class PurchaseOrder(Base):
+    __tablename__ = "purchase_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    restaurant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("restaurants.id"), nullable=False, index=True
+    )
+    supplier_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("suppliers.id"), nullable=True, index=True
+    )
+    for_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    lines_json: Mapped[str] = mapped_column(Text, nullable=False)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)
+    sent_by: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=False
+    )
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "channel IN ('whatsapp', 'sms', 'copy')", name="ck_purchase_orders_channel"
+        ),
+    )
+
+
+class AlertDismissal(Base):
+    __tablename__ = "alert_dismissals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=False, index=True
+    )
+    restaurant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("restaurants.id"), nullable=False, index=True
+    )
+    alert_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    dismissed_for_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "restaurant_id",
+            "alert_key",
+            "dismissed_for_date",
+            name="uq_alert_dismissals_user_rest_key_date",
+        ),
     )

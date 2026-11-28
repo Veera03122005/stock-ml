@@ -19,6 +19,7 @@ COST_KEYS = frozenset(
         "food_cost",
         "waste_cost",
         "total_cost",
+        "cost_impact",
     }
 )
 

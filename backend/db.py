@@ -1,7 +1,7 @@
 """Database engine, session management, and schema initialization."""
 
 from contextlib import contextmanager
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, scoped_session, sessionmaker
 
 from backend.config import Config
@@ -38,6 +38,14 @@ def init_db(target_engine=None) -> None:
 
     eng = target_engine or engine
     Base.metadata.create_all(bind=eng)
+    # Add nullable items.supplier_id on pre-existing databases safely
+    try:
+        cols = {c["name"] for c in inspect(eng).get_columns("items")}
+        if "supplier_id" not in cols:
+            with eng.begin() as conn:
+                conn.execute(text("ALTER TABLE items ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)"))
+    except Exception:
+        pass
     if eng.dialect.name == "postgresql":
         with eng.begin() as conn:
             for table_name in sorted(Base.metadata.tables.keys()):
