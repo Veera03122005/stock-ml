@@ -40,7 +40,7 @@ make api   # terminal 1
 make web   # terminal 2
 ```
 
-*(On Windows without `make`, run the equivalent commands in [Makefile](Makefile): `python -m pip install -r requirements.txt`, `python -c "from backend.db import init_db; init_db()"`, `python -m backend.seed.demo`, `python -m backend.ml.train`, `python -m backend.ml.evaluate`, `python -m backend.app`, and `cd frontend && npm install && npm run dev`.)*
+*(On Windows without `make`, run the equivalent commands in [Makefile](Makefile): `python -m pip install -r requirements.lock`, `python -c "from backend.db import init_db; init_db()"`, `python -m backend.seed.demo`, `python -m backend.ml.train`, `python -m backend.ml.evaluate`, `python -m backend.app`, and `cd frontend && npm install && npm run dev`.)*
 
 ---
 
@@ -80,3 +80,15 @@ DATABASE_URL=sqlite:///smartstock.db
 - Set `DATABASE_URL` to a Supabase or Neon PostgreSQL connection string (so owner sign-ups survive Render restarts).
 - Flask serves the built React app from `frontend/dist/` on the same origin and seeds the demo dataset once automatically if the `users` table is empty.
 - Cloud URL: `https://<your-render-service>.onrender.com` (configure after connecting your repo on Render).
+
+---
+
+## Reproducibility Note
+
+Pinned runtime versions recorded in [`requirements.lock`](requirements.lock) for evaluation and model artifacts (`SEED=42`):
+
+- **Python:** `3.12.10`
+- **xgboost:** `3.4.1`
+- **scikit-learn:** `1.9.0`
+- **pandas:** `3.0.5`
+- **numpy:** `2.5.2`

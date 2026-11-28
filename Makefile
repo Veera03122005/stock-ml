@@ -3,7 +3,7 @@
 PYTHON ?= python
 
 setup:
-	$(PYTHON) -m pip install -r requirements.txt
+	$(PYTHON) -m pip install -r requirements.lock
 	$(PYTHON) -c "from backend.db import init_db; init_db()"
 
 data:

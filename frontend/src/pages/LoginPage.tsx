@@ -14,8 +14,9 @@ export function LoginPage() {
   const { resolvedTheme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState("demo.owner@smartstock.app");
-  const [password, setPassword] = useState("DemoOwner123!");
+  const isDemoMode = import.meta.env.VITE_DEMO_MODE === "true";
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [shakeTick, setShakeTick] = useState(0);
@@ -61,15 +62,16 @@ export function LoginPage() {
   };
 
   const quickMockFill = (role: Role) => {
+    if (!isDemoMode) return;
     if (role === "owner") {
-      setEmail("demo.owner@smartstock.app");
-      setPassword("DemoOwner123!");
+      setEmail(import.meta.env.VITE_DEMO_OWNER_EMAIL || "");
+      setPassword(import.meta.env.VITE_DEMO_OWNER_PASSWORD || "");
     } else if (role === "manager") {
-      setEmail("demo.manager@smartstock.app");
-      setPassword("DemoManager123!");
+      setEmail(import.meta.env.VITE_DEMO_MANAGER_EMAIL || "");
+      setPassword(import.meta.env.VITE_DEMO_MANAGER_PASSWORD || "");
     } else {
-      setEmail("demo.staff1@smartstock.app");
-      setPassword("DemoStaff123!");
+      setEmail(import.meta.env.VITE_DEMO_STAFF_EMAIL || "");
+      setPassword(import.meta.env.VITE_DEMO_STAFF_PASSWORD || "");
     }
   };
 
@@ -172,21 +174,23 @@ export function LoginPage() {
             </Link>
           </div>
 
-          <div className={`ss-card space-y-2 ${enter.cardClass}`} style={enter.cardStyle(2)}>
-            <div className="ss-label uppercase tracking-wide">Quick Demo Role Fill</div>
-            <div className="grid grid-cols-3 gap-2">
-              {(["owner", "manager", "staff"] as Role[]).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => quickMockFill(r)}
-                  className="ss-btn ss-btn-secondary text-xs capitalize"
-                >
-                  {r}
-                </button>
-              ))}
+          {isDemoMode && (
+            <div className={`ss-card space-y-2 ${enter.cardClass}`} style={enter.cardStyle(2)}>
+              <div className="ss-label uppercase tracking-wide">Quick Demo Role Fill</div>
+              <div className="grid grid-cols-3 gap-2">
+                {(["owner", "manager", "staff"] as Role[]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => quickMockFill(r)}
+                    className="ss-btn ss-btn-secondary text-xs capitalize"
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className={`ss-card space-y-2.5 ${enter.cardClass}`} style={enter.cardStyle(3)}>
             <div className="flex items-center justify-between gap-2">

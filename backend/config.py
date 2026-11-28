@@ -69,10 +69,28 @@ _DEFAULT_DEMO_PASSWORDS = {
 }
 
 
+def is_production_env() -> bool:
+    """Return True only when FLASK_ENV is explicitly set to 'production'."""
+    return os.getenv("FLASK_ENV", Config.FLASK_ENV).strip().lower() == "production"
+
+
+def min_password_length() -> int:
+    """Enforce 8+ character passwords in production, preserving 6+ in dev/test."""
+    return 8 if is_production_env() else 6
+
+
+def parse_cors_origins(raw: str | None = None) -> str | list[str]:
+    """Parse CORS_ORIGINS into '*' or a cleaned list of allowed origins."""
+    val = (os.getenv("CORS_ORIGINS", Config.CORS_ORIGINS) if raw is None else raw).strip()
+    if not val or val == "*":
+        return "*"
+    origins = [o.strip() for o in val.split(",") if o.strip()]
+    return origins or "*"
+
+
 def validate_production_config() -> None:
-    """Fail fast in production if secrets or demo passwords remain unset or default."""
-    env = os.getenv("FLASK_ENV", Config.FLASK_ENV).strip().lower()
-    if env != "production":
+    """Fail fast in production if secrets, CORS_ORIGINS, or demo passwords remain unsafe."""
+    if not is_production_env():
         return
 
     secret_key = os.getenv("SECRET_KEY", Config.SECRET_KEY).strip()
@@ -81,6 +99,10 @@ def validate_production_config() -> None:
         raise RuntimeError("Production configuration error: SECRET_KEY must be set to a non-default secret.")
     if jwt_secret in _DEFAULT_SECRETS:
         raise RuntimeError("Production configuration error: JWT_SECRET must be set to a non-default secret.")
+
+    cors_raw = os.getenv("CORS_ORIGINS", Config.CORS_ORIGINS).strip()
+    if not cors_raw or cors_raw == "*" or "*" in [o.strip() for o in cors_raw.split(",")]:
+        raise RuntimeError("Production configuration error: CORS_ORIGINS must be explicitly set (not '*').")
 
     for var_name, fallback in (
         ("DEMO_OWNER_PASSWORD", Config.DEMO_OWNER_PASSWORD),

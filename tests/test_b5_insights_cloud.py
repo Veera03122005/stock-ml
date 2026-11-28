@@ -271,10 +271,17 @@ def test_production_safety_checks_and_no_startup_seed(tmp_path, monkeypatch):
     monkeypatch.setenv("FLASK_ENV", "production")
     monkeypatch.setenv("SECRET_KEY", "prod-strong-secret-key-at-least-32-bytes")
     monkeypatch.setenv("JWT_SECRET", "prod-strong-jwt-secret-at-least-32-bytes")
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.smartstock.example")
     monkeypatch.setenv("DEMO_OWNER_PASSWORD", "ProdOwner#2026Strong!")
     monkeypatch.setenv("DEMO_MANAGER_PASSWORD", "ProdMgr#2026Strong!")
     monkeypatch.setenv("DEMO_STAFF_PASSWORD", "ProdStaff#2026Strong!")
     validate_production_config()
+
+    # Wildcard CORS_ORIGINS in production -> raises
+    monkeypatch.setenv("CORS_ORIGINS", "*")
+    with pytest.raises(RuntimeError, match="CORS_ORIGINS"):
+        validate_production_config()
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.smartstock.example")
 
     # Default JWT_SECRET -> raises
     monkeypatch.setenv("JWT_SECRET", "change-me-jwt-secret-key")
@@ -534,3 +541,47 @@ def test_reset_demo_db_purges_non_seed_users_and_restaurants(app):
         assert rest_names == {"Demo Non-Veg Kitchen", "Owner B Empty Kitchen"}
     finally:
         db_check.close()
+
+
+def test_production_hardening_password_min_8_and_login_rate_limit(client, monkeypatch):
+    from backend.routes import auth as auth_mod
+
+    auth_mod._LOGIN_ATTEMPTS.clear()
+
+    # In development, 6-char password is allowed
+    r_dev = client.post(
+        "/api/auth/register",
+        json={"name": "Dev Owner", "email": "dev6@example.com", "password": "abc123"},
+    )
+    assert r_dev.status_code == 201
+
+    # Enable production-only checks (rate limit + min 8 chars)
+    monkeypatch.setenv("FLASK_ENV", "production")
+    r_short = client.post(
+        "/api/auth/register",
+        json={"name": "Prod Owner", "email": "prod8@example.com", "password": "abc1234"},
+    )
+    assert r_short.status_code == 400
+    assert "8" in r_short.get_json()["error"]["message"]
+
+    r_ok = client.post(
+        "/api/auth/register",
+        json={"name": "Prod Owner", "email": "prod8@example.com", "password": "abc12345"},
+    )
+    assert r_ok.status_code == 201
+
+    try:
+        for _ in range(10):
+            bad = client.post(
+                "/api/auth/login",
+                json={"email": "prod8@example.com", "password": "wrong-password"},
+            )
+            assert bad.status_code == 401
+        blocked = client.post(
+            "/api/auth/login",
+            json={"email": "prod8@example.com", "password": "wrong-password"},
+        )
+        assert blocked.status_code == 429
+        assert blocked.get_json()["error"]["code"] == "RATE_LIMITED"
+    finally:
+        auth_mod._LOGIN_ATTEMPTS.clear()

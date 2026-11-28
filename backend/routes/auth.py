@@ -1,6 +1,9 @@
 """Auth and profile routes: /api/auth/register, /api/auth/login, /api/me."""
 
+from collections import deque
 import re
+import threading
+import time
 from flask import Blueprint, g, jsonify, request
 
 from backend.auth.access import (
@@ -11,12 +14,43 @@ from backend.auth.access import (
 )
 from backend.auth.jwt import create_access_token
 from backend.auth.passwords import hash_password, verify_password
+from backend.config import is_production_env, min_password_length
 from backend.db import SessionLocal
 from backend.models import User
 
 auth_bp = Blueprint("auth", __name__)
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+_LOGIN_ATTEMPTS: dict[tuple[str, str], deque[float]] = {}
+_LOGIN_LOCK = threading.Lock()
+LOGIN_RATE_LIMIT_MAX = 10
+LOGIN_RATE_LIMIT_WINDOW = 900  # 15 minutes
+
+
+def _client_ip() -> str:
+    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return forwarded or (request.remote_addr or "unknown")
+
+
+def _check_and_record_login_attempt(email: str) -> bool:
+    """Return True if request is within limit, False if rate-limited (production only)."""
+    if not is_production_env():
+        return True
+    key = (_client_ip(), email)
+    now = time.monotonic()
+    cutoff = now - LOGIN_RATE_LIMIT_WINDOW
+    with _LOGIN_LOCK:
+        dq = _LOGIN_ATTEMPTS.get(key)
+        if dq is None:
+            dq = deque()
+            _LOGIN_ATTEMPTS[key] = dq
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if len(dq) >= LOGIN_RATE_LIMIT_MAX:
+            return False
+        dq.append(now)
+        return True
 
 
 def _serialize_user(user: User) -> dict:
@@ -36,10 +70,11 @@ def register():
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
 
-    if not name or not email or not _EMAIL_RE.match(email) or len(password) < 6:
+    min_len = min_password_length()
+    if not name or not email or not _EMAIL_RE.match(email) or len(password) < min_len:
         return error_response(
             "VALIDATION_ERROR",
-            "Valid name, email, and password (min 6 characters) are required.",
+            f"Valid name, email, and password (min {min_len} characters) are required.",
             400,
         )
 
@@ -81,6 +116,13 @@ def login():
 
     if not email or not password:
         return error_response("VALIDATION_ERROR", "Email and password are required.", 400)
+
+    if not _check_and_record_login_attempt(email):
+        return error_response(
+            "RATE_LIMITED",
+            "Too many login attempts. Please wait 15 minutes and try again.",
+            429,
+        )
 
     db = SessionLocal()
     user = db.query(User).filter(User.email == email).first()
@@ -138,9 +180,10 @@ def update_me():
         new_pw = data.get("new_password") or ""
         if not verify_password(current_pw, user.password_hash):
             return error_response("VALIDATION_ERROR", "Current password is incorrect.", 400)
-        if len(new_pw) < 6:
+        min_len = min_password_length()
+        if len(new_pw) < min_len:
             return error_response(
-                "VALIDATION_ERROR", "New password must be at least 6 characters.", 400
+                "VALIDATION_ERROR", f"New password must be at least {min_len} characters.", 400
             )
         user.password_hash = hash_password(new_pw)
 

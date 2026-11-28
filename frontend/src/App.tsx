@@ -1,27 +1,32 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
-import { AlertsPage } from "./pages/AlertsPage";
-import { ApprovalsPage } from "./pages/ApprovalsPage";
-import { DailyEntryPage } from "./pages/DailyEntryPage";
-import { EvaluationPage } from "./pages/EvaluationPage";
-import { HistoryPage } from "./pages/HistoryPage";
-import { ImportPage } from "./pages/ImportPage";
-import { ItemsPage } from "./pages/ItemsPage";
-import { LoginPage } from "./pages/LoginPage";
-import { MyEntriesPage } from "./pages/MyEntriesPage";
-import { OrdersPage } from "./pages/OrdersPage";
-import { OverviewPage } from "./pages/OverviewPage";
-import { PeoplePage } from "./pages/PeoplePage";
-import { PredictionsPage } from "./pages/PredictionsPage";
-import { ProfilePage } from "./pages/ProfilePage";
-import { RegisterPage } from "./pages/RegisterPage";
-import { RestaurantsPage } from "./pages/RestaurantsPage";
-import { WeeklyReportPage } from "./pages/WeeklyReportPage";
 import type { Role } from "./types";
+
+const AlertsPage = lazy(() => import("./pages/AlertsPage").then((m) => ({ default: m.AlertsPage })));
+const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })));
+const DailyEntryPage = lazy(() => import("./pages/DailyEntryPage").then((m) => ({ default: m.DailyEntryPage })));
+const EvaluationPage = lazy(() => import("./pages/EvaluationPage").then((m) => ({ default: m.EvaluationPage })));
+const HistoryPage = lazy(() => import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage })));
+const ImportPage = lazy(() => import("./pages/ImportPage").then((m) => ({ default: m.ImportPage })));
+const ItemsPage = lazy(() => import("./pages/ItemsPage").then((m) => ({ default: m.ItemsPage })));
+const LoginPage = lazy(() => import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })));
+const MyEntriesPage = lazy(() => import("./pages/MyEntriesPage").then((m) => ({ default: m.MyEntriesPage })));
+const OrdersPage = lazy(() => import("./pages/OrdersPage").then((m) => ({ default: m.OrdersPage })));
+const OverviewPage = lazy(() => import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
+const PeoplePage = lazy(() => import("./pages/PeoplePage").then((m) => ({ default: m.PeoplePage })));
+const PredictionsPage = lazy(() => import("./pages/PredictionsPage").then((m) => ({ default: m.PredictionsPage })));
+const ProfilePage = lazy(() => import("./pages/ProfilePage").then((m) => ({ default: m.ProfilePage })));
+const RegisterPage = lazy(() => import("./pages/RegisterPage").then((m) => ({ default: m.RegisterPage })));
+const RestaurantsPage = lazy(() => import("./pages/RestaurantsPage").then((m) => ({ default: m.RestaurantsPage })));
+const WeeklyReportPage = lazy(() => import("./pages/WeeklyReportPage").then((m) => ({ default: m.WeeklyReportPage })));
+
+function PageFallback() {
+  return <div className="min-h-screen flex items-center justify-center text-sm text-muted bg-bg">Loading...</div>;
+}
 
 function RoleRoute({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
   const { user } = useAuth();
@@ -56,7 +61,8 @@ export function App() {
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
-        <Routes>
+            <Suspense fallback={<PageFallback />}>
+              <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
 
@@ -177,9 +183,10 @@ export function App() {
             <Route path="/profile" element={<ProfilePage />} />
           </Route>
           <Route path="*" element={<DefaultRedirect />} />
-          </Routes>
-        </BrowserRouter>
-      </AuthProvider>
+              </Routes>
+            </Suspense>
+          </BrowserRouter>
+        </AuthProvider>
       </ToastProvider>
     </ThemeProvider>
   );

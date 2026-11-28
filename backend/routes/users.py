@@ -12,6 +12,7 @@ from backend.auth.access import (
     require_role,
 )
 from backend.auth.passwords import hash_password
+from backend.config import min_password_length
 from backend.models import AuditLog, Restaurant, RestaurantMember, User
 
 users_bp = Blueprint("users", __name__)
@@ -60,10 +61,11 @@ def create_user(rid: int):
     name = (data.get("name") or "").strip()
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
-    if not name or not email or not _EMAIL_RE.match(email) or len(password) < 6:
+    min_len = min_password_length()
+    if not name or not email or not _EMAIL_RE.match(email) or len(password) < min_len:
         return error_response(
             "VALIDATION_ERROR",
-            "Valid name, email, and password (min 6 chars) required.",
+            f"Valid name, email, and password (min {min_len} chars) required.",
             400,
         )
 
@@ -147,8 +149,9 @@ def patch_user(uid: int):
         target.is_active = bool(data["is_active"])
         changes["is_active"] = target.is_active
     if "password" in data and data["password"]:
-        if len(data["password"]) < 6:
-            return error_response("VALIDATION_ERROR", "Password must be at least 6 characters.", 400)
+        min_len = min_password_length()
+        if len(data["password"]) < min_len:
+            return error_response("VALIDATION_ERROR", f"Password must be at least {min_len} characters.", 400)
         target.password_hash = hash_password(data["password"])
         changes["password_reset"] = True
 

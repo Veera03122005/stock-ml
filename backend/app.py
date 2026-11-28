@@ -6,7 +6,7 @@ from flask import Flask, jsonify, send_from_directory
 from flask_cors import CORS
 
 from backend.auth.access import error_response
-from backend.config import BASE_DIR, Config, validate_production_config
+from backend.config import BASE_DIR, Config, parse_cors_origins, validate_production_config
 from backend.db import SessionLocal, check_db_health, configure_db, init_db
 from backend.models import User
 from backend.routes.auth import auth_bp
@@ -55,7 +55,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         if "DATABASE_URL" in test_config:
             configure_db(test_config["DATABASE_URL"])
 
-    CORS(app, resources={r"/api/*": {"origins": Config.CORS_ORIGINS}})
+    CORS(app, resources={r"/api/*": {"origins": parse_cors_origins()}})
 
     if not app.config.get("TESTING"):
         validate_production_config()
