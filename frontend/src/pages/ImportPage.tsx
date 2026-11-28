@@ -119,8 +119,8 @@ export function ImportPage() {
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-lg font-bold text-slate-900">Import Stock Sheet</h1>
-            <p className="text-xs text-slate-500">Upload CSV or Excel, review matches, then save as submitted.</p>
+            <h1 className="text-lg font-bold text-slate-900">Import Stock Sheet or Photo</h1>
+            <p className="text-xs text-slate-500">Upload CSV/Excel or PDF/Photo, verify matches, then commit.</p>
           </div>
         </div>
         <button
@@ -137,11 +137,11 @@ export function ImportPage() {
         <label className="block">
           <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
             <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            Choose CSV / XLSX file (max 5 MB)
+            Choose CSV / XLSX (&le; 5 MB) or PDF / Photo (&le; 10 MB)
           </span>
           <input
             type="file"
-            accept=".csv,.xlsx"
+            accept=".csv,.xlsx,.pdf,.jpg,.jpeg,.png"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
             className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
           />

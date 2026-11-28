@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, g, jsonify, request, send_file
 from openpyxl import Workbook, load_workbook
+import pdfplumber
+from PIL import Image, ImageOps
 from rapidfuzz import fuzz, process
 
 from backend.auth.access import (
@@ -19,11 +21,14 @@ from backend.auth.access import (
     require_restaurant_access,
     require_role,
 )
+from backend.llm.gemini import extract_stock_rows_from_images
 from backend.models import AuditLog, DailyEntry, ImportJob, Item
 
 imports_bp = Blueprint("imports", __name__)
 
 MAX_SHEET_BYTES = 5 * 1024 * 1024
+MAX_DOC_BYTES = 10 * 1024 * 1024
+MIN_IMAGE_PX = 600
 FUZZY_ITEM_CUTOFF = 85.0
 
 COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
@@ -180,6 +185,60 @@ def _extract_xlsx_rows(raw_bytes: bytes) -> list[list[object]]:
     rows = [list(r) for r in ws.iter_rows(values_only=True)]
     wb.close()
     return rows
+
+
+def _prepare_image_bytes(raw_bytes: bytes) -> tuple[bytes, str]:
+    """Validate photo type/size (>= 600px), fix EXIF rotation, return normalized bytes & mime type."""
+    try:
+        img = Image.open(BytesIO(raw_bytes))
+        fmt = (img.format or "").upper()
+        if fmt not in ("JPEG", "PNG"):
+            raise ValueError("Unsupported image format. Upload JPG or PNG.")
+        img = ImageOps.exif_transpose(img)
+        if min(img.width, img.height) < MIN_IMAGE_PX:
+            raise ValueError(f"Image must be at least {MIN_IMAGE_PX}px on both sides.")
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        out = BytesIO()
+        save_fmt = "PNG" if fmt == "PNG" else "JPEG"
+        img.save(out, format=save_fmt)
+        mime = "image/png" if save_fmt == "PNG" else "image/jpeg"
+        return out.getvalue(), mime
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"Invalid image file: {exc}") from exc
+
+
+def _extract_pdf_tables_or_images(raw_bytes: bytes) -> tuple[list[list[object]] | None, list[tuple[bytes, str]]]:
+    """Try structured pdfplumber tables first; otherwise render PDF pages to PNG images."""
+    table_rows: list[list[object]] = []
+    with pdfplumber.open(BytesIO(raw_bytes)) as pdf:
+        for page in pdf.pages[:5]:
+            tables = page.extract_tables() or page.extract_tables(
+                {"vertical_strategy": "text", "horizontal_strategy": "text"}
+            )
+            for tbl in tables or []:
+                cleaned = [list(r) for r in tbl if r and any(c is not None and str(c).strip() != "" for c in r)]
+                if len(cleaned) >= 2:
+                    col_map = _map_columns(cleaned[0])
+                    if "item" in col_map and "opening" in col_map and "closing" in col_map:
+                        if not table_rows:
+                            table_rows.extend(cleaned)
+                        else:
+                            table_rows.extend(cleaned[1:])
+        if table_rows:
+            return table_rows, []
+
+        rendered_images: list[tuple[bytes, str]] = []
+        for page in pdf.pages[:5]:
+            pil_img = page.to_image(resolution=150).original
+            if pil_img.mode != "RGB":
+                pil_img = pil_img.convert("RGB")
+            buf = BytesIO()
+            pil_img.save(buf, format="PNG")
+            rendered_images.append((buf.getvalue(), "image/png"))
+        return None, rendered_images
 
 
 def _build_preview_rows(
@@ -342,18 +401,23 @@ def upload_import_preview(rid: int):
 
     filename = uploaded.filename.strip()
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    if ext not in {"csv", "xlsx"}:
+    if ext not in {"csv", "xlsx", "pdf", "jpg", "jpeg", "png"}:
         return error_response(
             "UNSUPPORTED_FILE",
-            "Only .csv and .xlsx files are supported on this import endpoint.",
+            "Only .csv, .xlsx, .pdf, .jpg, .jpeg, and .png files are supported.",
             400,
         )
+
+    is_sheet = ext in {"csv", "xlsx"}
+    max_bytes = MAX_SHEET_BYTES if is_sheet else MAX_DOC_BYTES
+    file_type = ext if ext in {"csv", "xlsx", "pdf"} else "image"
 
     raw_bytes = uploaded.read()
     if not raw_bytes:
         return error_response("VALIDATION_ERROR", "Uploaded file is empty.", 400)
-    if len(raw_bytes) > MAX_SHEET_BYTES:
-        return error_response("FILE_TOO_LARGE", "Spreadsheet files must be 5 MB or smaller.", 400)
+    if len(raw_bytes) > max_bytes:
+        limit_mb = 5 if is_sheet else 10
+        return error_response("FILE_TOO_LARGE", f"Files of this type must be {limit_mb} MB or smaller.", 400)
 
     file_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     duplicate = (
@@ -369,24 +433,6 @@ def upload_import_preview(rid: int):
             {"existing_import_id": duplicate.id},
         )
 
-    try:
-        table_rows = _extract_csv_rows(raw_bytes) if ext == "csv" else _extract_xlsx_rows(raw_bytes)
-    except Exception as exc:
-        return error_response("PARSE_ERROR", f"Could not parse {ext.upper()} file: {exc}", 400)
-
-    non_empty = [r for r in table_rows if any(c is not None and str(c).strip() != "" for c in r)]
-    if len(non_empty) < 2:
-        return error_response("VALIDATION_ERROR", "Spreadsheet must contain a header row and at least one data row.", 400)
-
-    col_map = _map_columns(non_empty[0])
-    if "item" not in col_map or "opening" not in col_map or "closing" not in col_map:
-        return error_response(
-            "VALIDATION_ERROR",
-            "Could not detect required columns (item, opening, closing).",
-            400,
-            {"detected_columns": col_map},
-        )
-
     items = (
         g.db.query(Item)
         .filter(Item.restaurant_id == rid, Item.is_active.is_(True))
@@ -394,15 +440,84 @@ def upload_import_preview(rid: int):
         .all()
     )
     today_tz = _today_in_tz(g.restaurant.timezone)
+
+    ai_extracted = False
+    if is_sheet:
+        try:
+            table_rows = _extract_csv_rows(raw_bytes) if ext == "csv" else _extract_xlsx_rows(raw_bytes)
+        except Exception as exc:
+            return error_response("PARSE_ERROR", f"Could not parse {ext.upper()} file: {exc}", 400)
+
+        non_empty = [r for r in table_rows if any(c is not None and str(c).strip() != "" for c in r)]
+        if len(non_empty) < 2:
+            return error_response("VALIDATION_ERROR", "Spreadsheet must contain a header row and at least one data row.", 400)
+
+        col_map = _map_columns(non_empty[0])
+        if "item" not in col_map or "opening" not in col_map or "closing" not in col_map:
+            return error_response(
+                "VALIDATION_ERROR",
+                "Could not detect required columns (item, opening, closing).",
+                400,
+                {"detected_columns": col_map},
+            )
+        data_rows = non_empty[1:]
+    else:
+        doc_images: list[tuple[bytes, str]] = []
+        structured_rows: list[list[object]] | None = None
+        if ext == "pdf":
+            try:
+                structured_rows, doc_images = _extract_pdf_tables_or_images(raw_bytes)
+            except Exception as exc:
+                return error_response("PARSE_ERROR", f"Could not read PDF file: {exc}", 400)
+        else:
+            try:
+                doc_images = [_prepare_image_bytes(raw_bytes)]
+            except ValueError as exc:
+                return error_response("VALIDATION_ERROR", str(exc), 400)
+
+        if structured_rows is not None:
+            col_map = _map_columns(structured_rows[0])
+            data_rows = structured_rows[1:]
+        else:
+            ai_rows = extract_stock_rows_from_images(
+                doc_images,
+                item_names=[it.name for it in items],
+                default_date=today_tz.isoformat(),
+            )
+            if not ai_rows:
+                failed_imp = ImportJob(
+                    restaurant_id=rid,
+                    uploaded_by=g.current_user.id,
+                    filename=filename[:255],
+                    file_sha256=file_sha256,
+                    file_type=file_type,
+                    status="failed",
+                    rows_json="[]",
+                )
+                g.db.add(failed_imp)
+                g.db.commit()
+                return error_response(
+                    "UNREADABLE_DOCUMENT",
+                    "Could not read this document, please enter manually",
+                    422,
+                    {"import_id": failed_imp.id},
+                )
+            col_map = {"date": 0, "item": 1, "opening": 2, "delivered": 3, "closing": 4, "wasted": 5}
+            data_rows = [
+                [r["date"], r["item"], r["opening"], r["delivered"], r["closing"], r["wasted"]]
+                for r in ai_rows
+            ]
+            ai_extracted = True
+
     preview_rows = _build_preview_rows(
-        non_empty[1:],
+        data_rows,
         col_map,
         db=g.db,
         rid=rid,
         user=g.current_user,
         today_tz=today_tz,
         items=items,
-        ai_extracted=False,
+        ai_extracted=ai_extracted,
     )
 
     imp = ImportJob(
@@ -410,7 +525,7 @@ def upload_import_preview(rid: int):
         uploaded_by=g.current_user.id,
         filename=filename[:255],
         file_sha256=file_sha256,
-        file_type=ext,
+        file_type=file_type,
         status="preview",
         rows_json=json.dumps(preview_rows),
     )

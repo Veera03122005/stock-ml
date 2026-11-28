@@ -147,7 +147,7 @@ def _parse_bullets(raw_text: str) -> list[str]:
 def generate_advice(context: dict, api_key: str | None = None) -> dict:
     """Generate 4 concise manager bullets via Gemini, falling back to deterministic template."""
     safe_context = _strip_costs_recursive(context)
-    key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
+    key = (api_key if api_key is not None else (os.getenv("GEMINI_API_KEY") or Config.GEMINI_API_KEY or "")).strip()
     model_name = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-3-flash-preview").strip()
 
     if key:
@@ -188,3 +188,112 @@ def generate_advice(context: dict, api_key: str | None = None) -> dict:
         "bullets": bullets,
         "label": ADVICE_LABEL,
     }
+
+
+def _call_gemini_vision(
+    prompt: str,
+    image_bytes: bytes,
+    mime_type: str,
+    model_name: str,
+    api_key: str,
+) -> str:
+    """Call Gemini multimodal API to read a stock sheet image into JSON."""
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(api_version="v1beta", timeout=30000),
+    )
+    resp = client.models.generate_content(
+        model=model_name,
+        contents=[
+            prompt,
+            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+        ],
+        config=types.GenerateContentConfig(
+            temperature=0.1,
+            response_mime_type="application/json",
+        ),
+    )
+    return (getattr(resp, "text", None) or "").strip()
+
+
+def _parse_and_validate_ai_rows(raw_text: str, default_date: str) -> list[dict] | None:
+    if not raw_text:
+        return None
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        return None
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("rows"), list):
+        return None
+    valid_rows: list[dict] = []
+    for row in parsed["rows"]:
+        if not isinstance(row, dict):
+            return None
+        item = str(row.get("item") or "").strip()
+        if not item:
+            return None
+        if "opening" not in row or "closing" not in row:
+            return None
+        valid_rows.append(
+            {
+                "date": str(row.get("date") or default_date).strip() or default_date,
+                "item": item,
+                "opening": row.get("opening"),
+                "delivered": row.get("delivered", 0),
+                "closing": row.get("closing"),
+                "wasted": row.get("wasted", 0),
+            }
+        )
+    return valid_rows if valid_rows else None
+
+
+def extract_stock_rows_from_images(
+    images: list[tuple[bytes, str]],
+    *,
+    item_names: list[str],
+    default_date: str,
+    api_key: str | None = None,
+) -> list[dict] | None:
+    """Extract stock ledger rows from validated document images via Gemini (1 retry on invalid output)."""
+    key = (api_key if api_key is not None else (os.getenv("GEMINI_API_KEY") or Config.GEMINI_API_KEY or "")).strip()
+    model_name = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-3-flash-preview").strip()
+    if not key:
+        return None
+
+    known_list = ", ".join(item_names[:40]) if item_names else "Chicken, Rice, Tomato"
+    base_prompt = (
+        "Read this kitchen stock log / invoice image and extract inventory counts ONLY. "
+        "Do NOT include any prices or monetary amounts. "
+        f"Default date if blank is {default_date}. Known item names: {known_list}. "
+        'Reply ONLY with strict JSON matching schema: '
+        '{"rows":[{"date":"YYYY-MM-DD","item":"string","opening":0,"delivered":0,"closing":0,"wasted":0}]}.'
+    )
+
+    all_rows: list[dict] = []
+    for image_bytes, mime_type in images:
+        page_rows = None
+        for attempt in range(2):
+            prompt = (
+                base_prompt
+                if attempt == 0
+                else base_prompt + " CRITICAL: Return valid raw JSON with a non-empty 'rows' array only."
+            )
+            try:
+                raw_reply = _call_gemini_vision(prompt, image_bytes, mime_type, model_name, key)
+            except Exception:
+                raw_reply = ""
+            page_rows = _parse_and_validate_ai_rows(raw_reply, default_date)
+            if page_rows is not None:
+                break
+        if page_rows is None:
+            return None
+        all_rows.extend(page_rows)
+
+    return all_rows if all_rows else None
