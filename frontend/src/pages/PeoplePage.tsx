@@ -1,28 +1,45 @@
 import React, { useEffect, useState } from "react";
 import { UserPlus } from "lucide-react";
 import { api, ApiError } from "../api/client";
+import { ActionButton } from "../components/ActionButton";
+import { Badge } from "../components/Badge";
+import { SkeletonCards } from "../components/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
+import { useFirstEnter } from "../lib/motion";
 import type { User } from "../types";
 
 export function PeoplePage() {
   const { selectedRid, user } = useAuth();
+  const { showToast } = useToast();
   const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"manager" | "staff">("staff");
+  const [creating, setCreating] = useState(false);
+  const [addTick, setAddTick] = useState(0);
+  const [shakeTick, setShakeTick] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const enter = useFirstEnter(!loading);
 
   const isOwner = user?.role === "owner";
 
   const load = async () => {
-    if (!selectedRid) return;
+    if (!selectedRid) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     try {
       const res = await api.listUsers(selectedRid);
       setUsers(res.users);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Failed to load people.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -35,6 +52,7 @@ export function PeoplePage() {
     if (!selectedRid) return;
     setErr(null);
     setMsg(null);
+    setCreating(true);
     try {
       await api.createUser(selectedRid, {
         name: name.trim(),
@@ -46,35 +64,41 @@ export function PeoplePage() {
       setEmail("");
       setPassword("");
       setMsg("User added to restaurant.");
+      setAddTick((k) => k + 1);
+      showToast("Team member added", "ok");
       await load();
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : "Failed to create user.");
+      setShakeTick((k) => k + 1);
+    } finally {
+      setCreating(false);
     }
   };
 
   const toggleActive = async (target: User) => {
     await api.patchUser(target.id, { is_active: !target.is_active });
+    showToast(`${target.name} ${target.is_active ? "deactivated" : "activated"}`, "info");
     await load();
   };
 
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-lg font-bold text-slate-900">{isOwner ? "People (Managers & Staff)" : "Staff"}</h1>
-        <p className="text-xs text-slate-500">
+        <h1 className="ss-page-title">{isOwner ? "People (Managers & Staff)" : "Staff"}</h1>
+        <p className="text-xs text-muted">
           {isOwner ? "Create managers or staff for this restaurant." : "Create and manage staff for your restaurant."}
         </p>
       </div>
 
-      <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
-        <div className="text-xs font-bold text-slate-800">Add Member</div>
+      <form onSubmit={handleCreate} style={enter.cardStyle(0)} className={`ss-card space-y-2.5 ${enter.cardClass}`}>
+        <div className="ss-card-title">Add Member</div>
         <input
           type="text"
           required
           placeholder="Full name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+          className="ss-input w-full"
         />
         <input
           type="email"
@@ -82,7 +106,7 @@ export function PeoplePage() {
           placeholder="Email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+          className="ss-input w-full"
         />
         <div className="grid grid-cols-2 gap-2">
           <input
@@ -92,57 +116,66 @@ export function PeoplePage() {
             placeholder="Password (min 6)"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            className="ss-input"
           />
           {isOwner ? (
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as "manager" | "staff")}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              className="ss-input"
             >
               <option value="staff">Staff</option>
               <option value="manager">Manager</option>
             </select>
           ) : (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-              Role: Staff
-            </div>
+            <div className="ss-input flex items-center text-muted">Role: Staff</div>
           )}
         </div>
 
-        {msg && <div className="text-xs text-emerald-700">{msg}</div>}
-        {err && <div className="text-xs text-rose-700">{err}</div>}
+        {msg && <div className="text-xs text-ok">{msg}</div>}
+        {err && <div className="text-xs text-bad ss-shake">{err}</div>}
 
-        <button
+        <ActionButton
           type="submit"
-          className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+          loading={creating}
+          successTrigger={addTick}
+          successLabel="Saved"
+          shakeTrigger={shakeTick}
+          icon={<UserPlus className="w-4 h-4" />}
+          className="w-full"
         >
-          <UserPlus className="w-4 h-4" /> Add {isOwner ? role : "staff"}
-        </button>
+          Add {isOwner ? role : "staff"}
+        </ActionButton>
       </form>
 
-      <div className="space-y-2">
-        {users.map((u) => (
-          <div key={u.id} className="bg-white border border-slate-200 rounded-2xl p-3 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="font-semibold text-sm text-slate-900 truncate">{u.name}</div>
-              <div className="text-xs text-slate-500 truncate">{u.email}</div>
-              <span className="inline-block mt-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                {u.role}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void toggleActive(u)}
-              className={`shrink-0 px-2.5 py-1.5 rounded-xl text-xs font-semibold border ${
-                u.is_active ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-rose-50 border-rose-200 text-rose-700"
-              }`}
+      {loading ? (
+        <SkeletonCards count={3} lines={1} />
+      ) : (
+        <div className="space-y-2.5">
+          {users.map((u, idx) => (
+            <div
+              key={u.id}
+              style={enter.cardStyle(idx + 1)}
+              className={`ss-card flex items-center justify-between gap-2 ${enter.cardClass}`}
             >
-              {u.is_active ? "Active" : "Deactivated"}
-            </button>
-          </div>
-        ))}
-      </div>
+              <div className="min-w-0 space-y-1">
+                <div className="ss-card-title truncate">{u.name}</div>
+                <div className="text-xs text-muted truncate">{u.email}</div>
+                <Badge tone={u.role === "manager" ? "warn" : "info"}>{u.role}</Badge>
+              </div>
+              <button
+                type="button"
+                onClick={() => void toggleActive(u)}
+                className="shrink-0"
+              >
+                <Badge tone={u.is_active ? "ok" : "bad"}>
+                  {u.is_active ? "Active" : "Deactivated"}
+                </Badge>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

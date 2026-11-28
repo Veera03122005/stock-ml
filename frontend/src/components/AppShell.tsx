@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
@@ -11,16 +11,20 @@ import {
   History,
   LogOut,
   Menu,
+  Moon,
   Package,
   ShoppingCart,
   Sparkles,
   Store,
+  Sun,
   UserCircle,
   Users,
   X,
 } from "lucide-react";
 import { api } from "../api/client";
+import { Badge } from "./Badge";
 import { useAuth } from "../context/AuthContext";
+import { useTheme } from "../context/ThemeContext";
 import type { Role } from "../types";
 
 interface NavItem {
@@ -51,21 +55,34 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AppShell() {
   const { user, restaurants, selectedRid, setSelectedRid, selectedRestaurant, logout, mockMode } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [alertCount, setAlertCount] = useState(0);
+  const [bellPopKey, setBellPopKey] = useState(0);
+  const prevAlertCountRef = useRef(0);
   const navigate = useNavigate();
   const location = useLocation();
 
   useEffect(() => {
     if (!user || user.role === "staff" || !selectedRid) {
+      prevAlertCountRef.current = 0;
       setAlertCount(0);
       return;
     }
     const fetchCount = () => {
       api
         .getAlerts(selectedRid)
-        .then((res) => setAlertCount(res.count))
-        .catch(() => setAlertCount(0));
+        .then((res) => {
+          if (res.count > prevAlertCountRef.current) {
+            setBellPopKey((k) => k + 1);
+          }
+          prevAlertCountRef.current = res.count;
+          setAlertCount(res.count);
+        })
+        .catch(() => {
+          prevAlertCountRef.current = 0;
+          setAlertCount(0);
+        });
     };
     fetchCount();
     window.addEventListener("smartstock:alerts-updated", fetchCount);
@@ -82,13 +99,9 @@ export function AppShell() {
   });
 
   const bottomNav = allowedNav.filter((i) => i.bottom).slice(0, 4);
+  const activeBottomIdx = bottomNav.findIndex((i) => location.pathname === i.to || location.pathname.startsWith(`${i.to}/`));
 
-  const roleBadgeColor =
-    user.role === "owner"
-      ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-      : user.role === "manager"
-      ? "bg-amber-100 text-amber-800 border-amber-200"
-      : "bg-sky-100 text-sky-800 border-sky-200";
+  const roleTone = user.role === "owner" ? "brand" : user.role === "manager" ? "warn" : "info";
 
   const handleLogout = async () => {
     await logout();
@@ -96,74 +109,84 @@ export function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center">
-      <div className="w-full max-w-[430px] min-h-screen bg-white shadow-sm border-x border-slate-200 flex flex-col relative pb-20">
+    <div className="min-h-screen bg-bg text-text flex flex-col items-center">
+      <div className="w-full max-w-[430px] min-h-screen bg-bg border-x border-line flex flex-col relative pb-24">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 py-2.5 print:hidden">
+        <header className="sticky top-0 z-30 bg-card/95 backdrop-blur border-b border-line px-3.5 py-2.5 print:hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 aria-label="Toggle navigation menu"
                 onClick={() => setMenuOpen(true)}
-                className="p-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+                className="p-2 rounded-ctl border border-line text-text hover:bg-bg min-h-[38px] min-w-[38px] flex items-center justify-center"
               >
-                <Menu className="w-5 h-5" />
+                <Menu className="w-4 h-4" />
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-sm tracking-tight text-slate-900 truncate">SmartStock AI</span>
-                  {mockMode && (
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700">
-                      MOCK
-                    </span>
-                  )}
+                  <span className="font-semibold text-[15px] tracking-tight text-text truncate">SmartStock AI</span>
+                  {mockMode && <Badge tone="info">MOCK</Badge>}
                 </div>
-                <div className="text-[11px] text-slate-500 truncate">{user.name}</div>
+                <div className="text-[11px] text-muted truncate">{user.name}</div>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                title={resolvedTheme === "dark" ? "Light mode" : "Dark mode"}
+                className="p-2 rounded-ctl border border-line text-text hover:bg-bg min-h-[36px] min-w-[36px] flex items-center justify-center"
+              >
+                {resolvedTheme === "dark" ? <Sun className="w-4 h-4 text-warn" /> : <Moon className="w-4 h-4 text-muted" />}
+              </button>
+
               {user.role !== "staff" && (
                 <NavLink
                   to="/alerts"
                   title="Alerts"
                   aria-label="Alerts"
-                  className="relative p-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+                  className="ss-pressable relative p-2 rounded-ctl border border-line text-text hover:bg-bg min-h-[36px] min-w-[36px] flex items-center justify-center"
                 >
                   <Bell className="w-4 h-4" />
                   {alertCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    <span
+                      key={bellPopKey}
+                      className="ss-pop absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-pill bg-bad text-on-brand text-[10px] font-bold flex items-center justify-center"
+                    >
                       {alertCount > 9 ? "9+" : alertCount}
                     </span>
                   )}
                 </NavLink>
               )}
-              <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${roleBadgeColor}`}>
-                {user.role}
-              </span>
+
+              <Badge tone={roleTone}>{user.role}</Badge>
+
               <button
                 type="button"
                 onClick={handleLogout}
                 title="Sign out"
-                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50"
+                aria-label="Sign out"
+                className="p-2 rounded-ctl text-muted hover:text-bad hover:bg-bad-bg min-h-[36px] min-w-[36px] flex items-center justify-center"
               >
                 <LogOut className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Restaurant selector (Owner picks any owned; Manager/Staff shows assigned) */}
+          {/* Restaurant selector */}
           <div className="mt-2">
             {user.role === "owner" ? (
               restaurants.length > 0 ? (
                 <div className="flex items-center gap-2">
-                  <Store className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <Store className="w-4 h-4 text-brand shrink-0" />
                   <select
                     aria-label="Select restaurant"
                     value={selectedRid ?? ""}
                     onChange={(e) => setSelectedRid(Number(e.target.value))}
-                    className="w-full text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="ss-input w-full text-xs font-medium py-1.5"
                   >
                     {restaurants.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -173,7 +196,7 @@ export function AppShell() {
                   </select>
                 </div>
               ) : (
-                <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+                <div className="text-xs text-warn bg-warn-bg border border-warn/25 rounded-ctl px-3 py-2 flex items-center justify-between">
                   <span>No restaurants yet</span>
                   <NavLink to="/restaurants" className="font-semibold underline">
                     Create one
@@ -181,9 +204,9 @@ export function AppShell() {
                 </div>
               )
             ) : (
-              <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
-                <Store className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="truncate font-medium">
+              <div className="flex items-center gap-1.5 text-xs text-muted bg-bg border border-line rounded-ctl px-3 py-2">
+                <Store className="w-3.5 h-3.5 text-brand shrink-0" />
+                <span className="truncate font-medium text-text">
                   {selectedRestaurant ? `${selectedRestaurant.name} (${selectedRestaurant.city})` : "No restaurant assigned"}
                 </span>
               </div>
@@ -191,24 +214,21 @@ export function AppShell() {
           </div>
         </header>
 
-        {/* Slide-over role-aware drawer */}
+        {/* Slide-over drawer */}
         {menuOpen && (
-          <div className="fixed inset-0 z-50 flex justify-center bg-slate-900/40" onClick={() => setMenuOpen(false)}>
-            <div
-              className="w-full max-w-[430px] flex"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <aside className="w-72 bg-white h-full shadow-xl flex flex-col p-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <div className="fixed inset-0 z-50 flex justify-center bg-text/30 backdrop-blur-[1px]" onClick={() => setMenuOpen(false)}>
+            <div className="w-full max-w-[430px] flex" onClick={(e) => e.stopPropagation()}>
+              <aside className="w-72 bg-card border-r border-line h-full shadow-card flex flex-col p-4">
+                <div className="flex items-center justify-between pb-3 border-b border-line">
                   <div>
-                    <div className="font-bold text-slate-900">SmartStock AI</div>
-                    <div className="text-xs text-slate-500 capitalize">{user.role} Workspace</div>
+                    <div className="font-semibold text-[15px] text-text">SmartStock AI</div>
+                    <div className="text-xs text-muted capitalize">{user.role} Workspace</div>
                   </div>
                   <button
                     type="button"
                     aria-label="Close menu"
                     onClick={() => setMenuOpen(false)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                    className="p-2 rounded-ctl text-muted hover:bg-bg"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -221,10 +241,10 @@ export function AppShell() {
                       to={item.to}
                       onClick={() => setMenuOpen(false)}
                       className={({ isActive }) =>
-                        `flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                        `ss-pressable flex items-center gap-2.5 px-3 min-h-[42px] rounded-ctl text-sm font-medium ${
                           isActive
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "text-slate-700 hover:bg-slate-100"
+                            ? "bg-brand-soft text-brand font-semibold"
+                            : "text-text hover:bg-bg"
                         }`
                       }
                     >
@@ -237,7 +257,7 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="mt-4 flex items-center justify-center gap-2 w-full py-2.5 rounded-xl border border-rose-200 text-rose-700 text-sm font-semibold hover:bg-rose-50"
+                  className="ss-btn mt-4 w-full border border-bad/30 bg-bad-bg text-bad text-sm"
                 >
                   <LogOut className="w-4 h-4" />
                   Sign out
@@ -252,22 +272,41 @@ export function AppShell() {
           <Outlet />
         </main>
 
-        {/* Bottom Mobile Tab Bar */}
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 z-20 w-full max-w-[430px] bg-white border-t border-x border-slate-200 grid grid-cols-4 px-1 py-1.5 print:hidden">
-          {bottomNav.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                `flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[11px] font-medium ${
-                  isActive ? "text-emerald-700 bg-emerald-50" : "text-slate-500"
-                }`
-              }
-            >
-              {item.icon}
-              <span className="truncate max-w-[82px]">{item.label}</span>
-            </NavLink>
-          ))}
+        {/* Bottom Mobile Tab Bar with sliding active indicator */}
+        <nav
+          aria-label="Bottom navigation"
+          style={{ paddingBottom: "max(6px, env(safe-area-inset-bottom))" }}
+          className="fixed bottom-0 left-1/2 -translate-x-1/2 z-20 w-full max-w-[430px] bg-card border-t border-x border-line px-1 pt-1 print:hidden"
+        >
+          <div className="relative grid grid-cols-4">
+            {activeBottomIdx >= 0 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  width: `${100 / Math.max(1, bottomNav.length)}%`,
+                  transform: `translateX(${activeBottomIdx * 100}%)`,
+                  transition: "transform var(--dur-fast) var(--ease-out)",
+                }}
+                className="pointer-events-none absolute top-0 left-0 h-0.5 flex justify-center"
+              >
+                <span className="w-10 h-full rounded-pill bg-brand" />
+              </div>
+            )}
+            {bottomNav.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  `ss-pressable flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-ctl text-[11px] font-medium ${
+                    isActive ? "text-brand font-semibold" : "text-muted"
+                  }`
+                }
+              >
+                {item.icon}
+                <span className="truncate max-w-[82px]">{item.label}</span>
+              </NavLink>
+            ))}
+          </div>
         </nav>
       </div>
     </div>

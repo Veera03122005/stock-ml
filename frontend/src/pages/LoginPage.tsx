@@ -1,23 +1,30 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CheckCircle2, Server, ShieldCheck, Wifi, XCircle } from "lucide-react";
+import { CheckCircle2, Moon, Server, ShieldCheck, Sun, Wifi, XCircle } from "lucide-react";
 import { api, ApiError } from "../api/client";
+import { ActionButton } from "../components/ActionButton";
+import { Badge } from "../components/Badge";
 import { useAuth } from "../context/AuthContext";
+import { useTheme } from "../context/ThemeContext";
+import { useFirstEnter } from "../lib/motion";
 import type { Role } from "../types";
 
 export function LoginPage() {
   const { login, apiBaseUrl, updateApiBaseUrl, mockMode, toggleMockMode } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("demo.owner@smartstock.app");
   const [password, setPassword] = useState("DemoOwner123!");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shakeTick, setShakeTick] = useState(0);
 
   const [serverDraft, setServerDraft] = useState(apiBaseUrl);
-  const [serverSaved, setServerSaved] = useState(false);
+  const [serverSaveTick, setServerSaveTick] = useState(0);
   const [testingConn, setTestingConn] = useState(false);
   const [connStatus, setConnStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const enter = useFirstEnter(true);
 
   useEffect(() => {
     setServerDraft(apiBaseUrl);
@@ -47,6 +54,7 @@ export function LoginPage() {
       routeAfterLogin(user.role);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Unable to connect to server.");
+      setShakeTick((k) => k + 1);
     } finally {
       setBusy(false);
     }
@@ -70,9 +78,8 @@ export function LoginPage() {
     if (!target) return;
     await updateApiBaseUrl(target);
     setServerDraft(target);
-    setServerSaved(true);
+    setServerSaveTick((k) => k + 1);
     setConnStatus(null);
-    setTimeout(() => setServerSaved(false), 2000);
   };
 
   const handleTestConnection = async () => {
@@ -98,79 +105,82 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex justify-center">
-      <div className="w-full max-w-[430px] min-h-screen bg-white border-x border-slate-200 p-5 flex flex-col justify-between">
-        <div>
-          <div className="mt-4 mb-5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold mb-3">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              SmartStock AI
+    <div className="min-h-screen bg-bg text-text flex justify-center">
+      <div className="w-full max-w-[430px] min-h-screen bg-bg border-x border-line p-4 flex flex-col justify-between">
+        <div className="space-y-4">
+          <div className={`mt-2 ${enter.cardClass}`} style={enter.cardStyle(0)}>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <Badge tone="brand" className="text-[11px] py-1 px-2.5">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                SmartStock AI
+              </Badge>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                className="p-2 rounded-ctl border border-line bg-card text-text hover:bg-bg min-h-[38px] min-w-[38px] flex items-center justify-center"
+              >
+                {resolvedTheme === "dark" ? <Sun className="w-4 h-4 text-warn" /> : <Moon className="w-4 h-4 text-muted" />}
+              </button>
             </div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Kitchen Stock Sign In</h1>
-            <p className="text-sm text-slate-500 mt-1">
+            <h1 className="ss-page-title">Kitchen Stock Sign In</h1>
+            <p className="text-xs text-muted mt-1">
               Daily stock entry, ML demand &amp; waste forecasts, and smart ordering.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className={`ss-card space-y-3.5 ${enter.cardClass}`} style={enter.cardStyle(1)}>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+              <label className="block ss-label mb-1">Email</label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@restaurant.com"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="ss-input w-full"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+              <label className="block ss-label mb-1">Password</label>
               <input
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="ss-input w-full"
               />
             </div>
 
             {error && (
-              <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">
+              <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-2.5 ss-shake">
                 {error}
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full py-3 rounded-xl bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700 disabled:opacity-60 transition"
-            >
-              {busy ? "Signing in..." : "Sign in"}
-            </button>
+            <ActionButton type="submit" loading={busy} shakeTrigger={shakeTick} className="w-full text-sm">
+              Sign in
+            </ActionButton>
           </form>
 
-          <div className="mt-4 text-center text-xs text-slate-600">
+          <div className="text-center text-xs text-muted">
             New restaurant owner?{" "}
-            <Link to="/register" className="text-emerald-700 font-semibold underline">
+            <Link to="/register" className="text-brand font-semibold underline">
               Create Owner Account
             </Link>
           </div>
 
-          {/* Demo credential helper */}
-          <div className="mt-5 p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide mb-2">
-              Quick Demo Role Fill
-            </div>
+          <div className={`ss-card space-y-2 ${enter.cardClass}`} style={enter.cardStyle(2)}>
+            <div className="ss-label uppercase tracking-wide">Quick Demo Role Fill</div>
             <div className="grid grid-cols-3 gap-2">
               {(["owner", "manager", "staff"] as Role[]).map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => quickMockFill(r)}
-                  className="py-1.5 px-2 rounded-lg border border-slate-300 bg-white text-xs font-medium capitalize text-slate-700 hover:bg-slate-100"
+                  className="ss-btn ss-btn-secondary text-xs capitalize"
                 >
                   {r}
                 </button>
@@ -178,14 +188,13 @@ export function LoginPage() {
             </div>
           </div>
 
-          {/* Always-visible API Base URL & Test Connection for Web & Capacitor APK */}
-          <div className="mt-4 border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-slate-50/70">
+          <div className={`ss-card space-y-2.5 ${enter.cardClass}`} style={enter.cardStyle(3)}>
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                <Server className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="flex items-center gap-1.5 ss-card-title text-xs">
+                <Server className="w-3.5 h-3.5 text-brand shrink-0" />
                 Server Address
               </span>
-              <span className="text-[11px] text-slate-500 truncate max-w-[210px]" title={apiBaseUrl}>
+              <span className="text-[11px] text-muted truncate max-w-[200px]" title={apiBaseUrl}>
                 {apiBaseUrl}
               </span>
             </div>
@@ -199,38 +208,38 @@ export function LoginPage() {
                   setConnStatus(null);
                 }}
                 placeholder="http://192.168.1.100:5000"
-                className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="ss-input flex-1 min-w-0 text-xs"
               />
-              <button
+              <ActionButton
                 type="button"
+                variant="secondary"
                 onClick={handleSaveServer}
-                className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold shrink-0"
+                successTrigger={serverSaveTick}
+                successLabel="Saved"
+                className="shrink-0"
               >
                 Save
-              </button>
+              </ActionButton>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <button
+              <ActionButton
                 type="button"
+                variant="secondary"
                 onClick={handleTestConnection}
-                disabled={testingConn}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                loading={testingConn}
+                icon={<Wifi className="w-3.5 h-3.5 text-brand" />}
               >
-                <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-                {testingConn ? "Testing..." : "Test connection"}
-              </button>
-              {serverSaved && (
-                <span className="text-[11px] font-medium text-emerald-700">Saved to device</span>
-              )}
+                Test connection
+              </ActionButton>
             </div>
 
             {connStatus && (
               <div
-                className={`text-xs rounded-lg px-2.5 py-2 flex items-center gap-1.5 border ${
+                className={`text-xs rounded-ctl px-2.5 py-2 flex items-center gap-1.5 border ${
                   connStatus.ok
-                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                    : "bg-rose-50 text-rose-800 border-rose-200"
+                    ? "bg-ok-bg text-ok border-ok/25"
+                    : "bg-bad-bg text-bad border-bad/25"
                 }`}
               >
                 {connStatus.ok ? (
@@ -243,20 +252,20 @@ export function LoginPage() {
             )}
 
             {import.meta.env.VITE_ENABLE_MOCKS === "true" && (
-              <label className="flex items-center justify-between text-xs text-slate-700 pt-1">
+              <label className="flex items-center justify-between text-xs text-muted pt-1">
                 <span>Use frozen-contract mock JSON</span>
                 <input
                   type="checkbox"
                   checked={mockMode}
                   onChange={(e) => void toggleMockMode(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-600"
+                  className="h-4 w-4 accent-brand"
                 />
               </label>
             )}
           </div>
         </div>
 
-        <div className="text-[11px] text-center text-slate-400 pt-6">
+        <div className="text-[11px] text-center text-muted pt-6">
           SmartStock AI · Multi-restaurant Inventory
         </div>
       </div>

@@ -1,0 +1,99 @@
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.ss-enter {
+  animation: fadeUp var(--dur-enter) var(--ease-out) both;
+}
+
+.ss-skeleton {
+  background-color: var(--line);
+  border-radius: var(--radius-ctl);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.ss-slide-in {
+  animation: slideIn var(--dur-base) var(--ease-out) both;
+}
+
+.ss-pop {
+  animation: pop 400ms var(--ease-pop) both;
+}
+
+.ss-shake {
+  animation: shake 300ms ease 2;
+}
+
+button,
+.ss-pressable {
+  transition: transform var(--dur-press) var(--ease-out);
+}
+
+button:not(:disabled):active,
+.ss-pressable:not(:disabled):active {
+  transform: scale(0.97);
+}

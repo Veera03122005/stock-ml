@@ -2,6 +2,8 @@ import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { ThemeProvider } from "./context/ThemeContext";
+import { ToastProvider } from "./context/ToastContext";
 import { AlertsPage } from "./pages/AlertsPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { DailyEntryPage } from "./pages/DailyEntryPage";
@@ -34,7 +36,7 @@ function RoleRoute({ roles, children }: { roles: Role[]; children: React.ReactNo
 function ProtectedRoutes() {
   const { ready, user } = useAuth();
   if (!ready) {
-    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading...</div>;
+    return <div className="min-h-screen flex items-center justify-center text-sm text-muted bg-bg">Loading...</div>;
   }
   if (!user) return <Navigate to="/login" replace />;
   return <AppShell />;
@@ -50,8 +52,10 @@ function DefaultRedirect() {
 
 export function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
@@ -173,9 +177,11 @@ export function App() {
             <Route path="/profile" element={<ProfilePage />} />
           </Route>
           <Route path="*" element={<DefaultRedirect />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 

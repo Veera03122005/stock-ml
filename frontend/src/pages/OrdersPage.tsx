@@ -1,8 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Copy, Loader2, MessageCircle, Send, ShoppingCart, Sparkles, Truck } from "lucide-react";
+import { CheckCircle2, Copy, MessageCircle, Send, ShoppingCart, Sparkles, Truck } from "lucide-react";
 import { api, ApiError } from "../api/client";
+import { ActionButton } from "../components/ActionButton";
+import { Badge } from "../components/Badge";
+import { CountUp } from "../components/CountUp";
+import { EmptyState } from "../components/EmptyState";
+import { SkeletonCards } from "../components/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { formatQty } from "../lib/format";
+import { useFirstEnter } from "../lib/motion";
 import type {
   InsightsResponse,
   OrderMessageGroup,
@@ -18,6 +25,7 @@ function tomorrowIso() {
 
 export function OrdersPage() {
   const { selectedRid, selectedRestaurant, user } = useAuth();
+  const { showToast } = useToast();
   const [forDate, setForDate] = useState(tomorrowIso);
   const [ordersData, setOrdersData] = useState<OrdersResponse | null>(null);
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
@@ -25,8 +33,12 @@ export function OrdersPage() {
   const [groups, setGroups] = useState<OrderMessageGroup[]>([]);
   const [history, setHistory] = useState<PurchaseOrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [sendingKey, setSendingKey] = useState<string | null>(null);
+  const [sentTicks, setSentTicks] = useState<Record<string, number>>({});
   const [sentBanner, setSentBanner] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  const enter = useFirstEnter(Boolean(ordersData && !loading));
 
   useEffect(() => {
     if (!selectedRid) {
@@ -89,6 +101,8 @@ export function OrdersPage() {
   const handleSendChannel = async (g: OrderMessageGroup, channel: "whatsapp" | "sms" | "copy") => {
     if (!selectedRid) return;
     setErr(null);
+    const key = `${g.supplier_id ?? "none"}:${channel}`;
+    setSendingKey(key);
     const text = formatMessage(g);
     try {
       if (channel === "copy" && navigator.clipboard) {
@@ -116,9 +130,14 @@ export function OrdersPage() {
         })),
       });
       setHistory((prev) => [res.purchase_order, ...prev]);
-      setSentBanner(`Recorded ${channel.toUpperCase()} order for ${g.supplier_name}.`);
+      const okMsg = `Recorded ${channel.toUpperCase()} order for ${g.supplier_name}.`;
+      setSentBanner(okMsg);
+      setSentTicks((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+      showToast(okMsg, "ok");
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Could not record purchase order.");
+    } finally {
+      setSendingKey(null);
     }
   };
 
@@ -126,56 +145,42 @@ export function OrdersPage() {
     <div className="space-y-3.5">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">Suggested Order List</h1>
-          <p className="text-xs text-slate-500">Safety-buffered quantities per delivery gap.</p>
+          <h1 className="ss-page-title">Suggested Order List</h1>
+          <p className="text-xs text-muted">Safety-buffered quantities per delivery gap.</p>
         </div>
         <input
           type="date"
           value={forDate}
           onChange={(e) => setForDate(e.target.value)}
-          className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+          className="ss-input min-h-[38px] px-2.5 py-1 text-xs"
         />
       </div>
 
-      {err && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{err}</div>}
+      {err && <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-3 ss-shake">{err}</div>}
       {sentBanner && (
-        <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 flex items-center gap-1.5">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-2.5 flex items-center gap-1.5 ss-slide-in">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{sentBanner}</span>
         </div>
       )}
 
       {loading ? (
-        <div className="space-y-3" aria-busy="true">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 flex items-center gap-2 text-xs text-slate-600">
-            <Loader2 className="w-4 h-4 animate-spin text-emerald-600 shrink-0" />
-            <span>Loading order list and advice...</span>
-          </div>
-          {[0, 1, 2].map((k) => (
-            <div key={k} className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2 animate-pulse">
-              <div className="flex justify-between">
-                <div className="h-4 w-32 bg-slate-200 rounded" />
-                <div className="h-4 w-16 bg-slate-200 rounded" />
-              </div>
-              <div className="h-3 w-3/4 bg-slate-100 rounded" />
-            </div>
-          ))}
-        </div>
+        <SkeletonCards count={4} lines={2} />
       ) : (
         <>
-          {/* Gemini Advice Card */}
           {insights && (
-            <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+            <div
+              style={enter.cardStyle(0)}
+              className={`ss-card bg-brand-soft/45 border-brand/30 space-y-2 ${enter.cardClass}`}
+            >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
-                  <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>{insights.label}</span>
+                <div className="flex items-center gap-1.5 ss-card-title text-brand">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span className="text-xs">{insights.label}</span>
                 </div>
-                <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-white text-emerald-700 border border-emerald-200">
-                  {insights.source}
-                </span>
+                <Badge tone={insights.source === "gemini" ? "brand" : "info"}>{insights.source}</Badge>
               </div>
-              <ul className="space-y-1.5 text-xs text-slate-800 list-disc pl-4">
+              <ul className="space-y-1.5 text-xs text-text list-disc pl-4">
                 {insights.bullets.map((b, i) => (
                   <li key={i}>{b}</li>
                 ))}
@@ -183,20 +188,23 @@ export function OrdersPage() {
             </div>
           )}
 
-          {/* Owner-only Total Order Value */}
           {isOwner && ordersData && ordersData.total_order_value !== undefined && (
-            <div className="bg-slate-900 text-white rounded-2xl p-3.5 flex items-center justify-between">
-              <div className="text-xs text-slate-300">Estimated Total Order Value</div>
-              <div className="text-lg font-bold">₹{ordersData.total_order_value.toLocaleString()}</div>
+            <div
+              style={enter.cardStyle(1)}
+              className={`ss-card bg-brand text-on-brand border-brand flex items-center justify-between ${enter.cardClass}`}
+            >
+              <div className="text-xs opacity-90 font-medium">Estimated Total Order Value</div>
+              <div className="text-[22px] font-semibold tabular-nums">
+                ₹<CountUp value={ordersData.total_order_value} format={(v) => Math.round(v).toLocaleString("en-IN")} />
+              </div>
             </div>
           )}
 
-          {/* Send to suppliers CTA */}
           {ordersData && (
             <button
               type="button"
               onClick={() => setShowSendPanel((v) => !v)}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-emerald-700"
+              className="ss-btn ss-btn-primary w-full text-xs"
             >
               <Send className="w-4 h-4" />
               {showSendPanel ? "Hide supplier messages" : `Send to suppliers (${groups.length})`}
@@ -206,75 +214,88 @@ export function OrdersPage() {
           {showSendPanel && ordersData && (
             <div className="space-y-3">
               {groups.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200 bg-white p-3.5 text-xs text-slate-500">
-                  No positive order quantities needed for {forDate}.
-                </div>
+                <EmptyState
+                  icon={<Truck className="w-4 h-4" />}
+                  message={`No positive order quantities needed for ${forDate}.`}
+                />
               ) : (
                 groups.map((g) => (
                   <div
                     key={g.supplier_id ?? "none"}
-                    className="rounded-2xl border border-emerald-200 bg-white p-3.5 space-y-2.5"
+                    className="ss-card border-brand/35 space-y-2.5 ss-slide-in"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <Truck className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span className="text-sm font-bold text-slate-900">{g.supplier_name}</span>
+                        <Truck className="w-4 h-4 text-brand shrink-0" />
+                        <span className="ss-card-title">{g.supplier_name}</span>
                       </div>
                       {(g.whatsapp_phone || g.phone) && (
-                        <span className="text-[11px] text-slate-500">{g.whatsapp_phone || g.phone}</span>
+                        <span className="text-[11px] text-muted">{g.whatsapp_phone || g.phone}</span>
                       )}
                     </div>
 
                     <div className="space-y-1.5">
                       {g.lines.map((ln) => (
                         <div key={ln.item_id} className="flex items-center justify-between gap-2 text-xs">
-                          <span className="text-slate-700 font-medium">{ln.item_name}</span>
-                          <div className="flex items-center gap-1">
+                          <span className="text-text font-medium">{ln.item_name}</span>
+                          <div className="flex items-center gap-1.5">
                             <input
                               type="number"
+                              inputMode="decimal"
                               step="0.5"
                               min="0"
                               value={ln.order_qty}
                               onChange={(e) =>
                                 updateLineQty(g.supplier_id, ln.item_id, Number(e.target.value || 0))
                               }
-                              className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs text-right"
+                              className="ss-input min-h-[36px] w-20 px-2 py-1 text-xs text-right"
                             />
-                            <span className="text-slate-500 w-7">{ln.unit}</span>
+                            <span className="ss-unit w-7">{ln.unit}</span>
                           </div>
                         </div>
                       ))}
                     </div>
 
-                    <pre className="whitespace-pre-wrap rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-[11px] text-slate-700 font-sans">
+                    <pre className="whitespace-pre-wrap rounded-ctl bg-bg border border-line p-2.5 text-[11px] text-text font-sans">
                       {formatMessage(g)}
                     </pre>
 
                     <div className="grid grid-cols-3 gap-1.5">
-                      <button
+                      <ActionButton
                         type="button"
+                        loading={sendingKey === `${g.supplier_id ?? "none"}:whatsapp`}
+                        successTrigger={sentTicks[`${g.supplier_id ?? "none"}:whatsapp`] || 0}
+                        successLabel="Sent"
+                        icon={<MessageCircle className="w-3.5 h-3.5" />}
                         onClick={() => void handleSendChannel(g, "whatsapp")}
-                        className="py-2 rounded-xl bg-emerald-600 text-white text-[11px] font-semibold flex items-center justify-center gap-1 hover:bg-emerald-700"
+                        className="text-[11px] px-2"
                       >
-                        <MessageCircle className="w-3.5 h-3.5" />
                         WhatsApp
-                      </button>
-                      <button
+                      </ActionButton>
+                      <ActionButton
                         type="button"
+                        variant="secondary"
+                        loading={sendingKey === `${g.supplier_id ?? "none"}:sms`}
+                        successTrigger={sentTicks[`${g.supplier_id ?? "none"}:sms`] || 0}
+                        successLabel="Sent"
+                        icon={<Send className="w-3.5 h-3.5 text-info" />}
                         onClick={() => void handleSendChannel(g, "sms")}
-                        className="py-2 rounded-xl bg-sky-600 text-white text-[11px] font-semibold flex items-center justify-center gap-1 hover:bg-sky-700"
+                        className="bg-info-bg border-info/25 text-info text-[11px] px-2"
                       >
-                        <Send className="w-3.5 h-3.5" />
                         SMS
-                      </button>
-                      <button
+                      </ActionButton>
+                      <ActionButton
                         type="button"
+                        variant="secondary"
+                        loading={sendingKey === `${g.supplier_id ?? "none"}:copy`}
+                        successTrigger={sentTicks[`${g.supplier_id ?? "none"}:copy`] || 0}
+                        successLabel="Copied"
+                        icon={<Copy className="w-3.5 h-3.5" />}
                         onClick={() => void handleSendChannel(g, "copy")}
-                        className="py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-[11px] font-semibold flex items-center justify-center gap-1 hover:bg-slate-50"
+                        className="text-[11px] px-2"
                       >
-                        <Copy className="w-3.5 h-3.5" />
                         Copy
-                      </button>
+                      </ActionButton>
                     </div>
                   </div>
                 ))
@@ -285,31 +306,35 @@ export function OrdersPage() {
           {ordersData && (
             <div className="space-y-2.5">
               {ordersData.orders.length === 0 ? (
-                <div className="bg-white border border-slate-200 rounded-2xl p-4 text-xs text-slate-500">
-                  No order suggestions available yet for {forDate}.
-                </div>
+                <EmptyState
+                  icon={<ShoppingCart className="w-4 h-4" />}
+                  message={`No order suggestions available yet for ${forDate}.`}
+                />
               ) : (
-                ordersData.orders.map((o) => (
-                  <div key={o.item_id} className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-1.5">
+                ordersData.orders.map((o, idx) => (
+                  <div
+                    key={o.item_id}
+                    style={enter.cardStyle(idx + 2)}
+                    className={`ss-card space-y-1.5 ${enter.cardClass}`}
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <ShoppingCart className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span className="font-semibold text-sm text-slate-900">{o.item_name}</span>
-                        {o.pending_approval && (
-                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                            pending approval
-                          </span>
-                        )}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ShoppingCart className="w-4 h-4 text-brand shrink-0" />
+                        <span className="ss-card-title truncate">{o.item_name}</span>
+                        {o.pending_approval && <Badge tone="warn">pending approval</Badge>}
                       </div>
-                      <span className="text-base font-bold text-emerald-700">
-                        {formatQty(o.order_qty, o.unit)} {o.unit}
+                      <span className="ss-key-number text-brand shrink-0">
+                        <CountUp value={o.order_qty} format={(v) => formatQty(v, o.unit)} />{" "}
+                        <span className="ss-unit">{o.unit}</span>
                       </span>
                     </div>
-                    <div className="text-xs text-slate-600">{o.reason}</div>
+                    <div className="text-xs text-muted">{o.reason}</div>
                     {isOwner && o.order_value !== undefined && (
-                      <div className="pt-1 border-t border-slate-100 flex items-center justify-between text-xs text-slate-700">
+                      <div className="pt-1.5 border-t border-line flex items-center justify-between text-xs text-muted">
                         <span>Unit cost: ₹{o.cost_per_unit}</span>
-                        <span className="font-semibold">Line value: ₹{o.order_value.toLocaleString()}</span>
+                        <span className="font-semibold text-text">
+                          Line value: ₹{o.order_value.toLocaleString("en-IN")}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -319,16 +344,16 @@ export function OrdersPage() {
           )}
 
           {history.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2">
-              <div className="text-xs font-bold text-slate-800">Purchase Order History</div>
+            <div className="ss-card space-y-2">
+              <div className="ss-card-title">Purchase Order History</div>
               <div className="space-y-1.5">
                 {history.slice(0, 8).map((po) => (
-                  <div key={po.id} className="flex items-center justify-between text-[11px] border-t border-slate-100 pt-1.5">
+                  <div key={po.id} className="flex items-center justify-between gap-2 text-[11px] border-t border-line pt-1.5">
                     <div>
-                      <span className="font-semibold text-slate-800">{po.supplier_name}</span>
-                      <span className="text-slate-500"> · {po.for_date} · {po.channel.toUpperCase()}</span>
+                      <span className="font-semibold text-text">{po.supplier_name}</span>
+                      <span className="text-muted"> · {po.for_date} · {po.channel.toUpperCase()}</span>
                     </div>
-                    <span className="text-slate-600">
+                    <span className="text-muted text-right">
                       {po.lines.map((l) => `${l.item_name}: ${l.qty}${l.unit}`).join(", ")}
                     </span>
                   </div>

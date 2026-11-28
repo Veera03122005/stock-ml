@@ -1,11 +1,16 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { UserPlus } from "lucide-react";
+import { Moon, Sun, UserPlus } from "lucide-react";
 import { ApiError } from "../api/client";
+import { ActionButton } from "../components/ActionButton";
+import { Badge } from "../components/Badge";
 import { useAuth } from "../context/AuthContext";
+import { useTheme } from "../context/ThemeContext";
+import { useFirstEnter } from "../lib/motion";
 
 export function RegisterPage() {
   const { register } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const navigate = useNavigate();
 
   const [name, setName] = useState("");
@@ -13,6 +18,8 @@ export function RegisterPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shakeTick, setShakeTick] = useState(0);
+  const enter = useFirstEnter(true);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,53 +30,64 @@ export function RegisterPage() {
       navigate("/restaurants");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Registration failed.");
+      setShakeTick((k) => k + 1);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex justify-center">
-      <div className="w-full max-w-[430px] min-h-screen bg-white border-x border-slate-200 p-5 flex flex-col justify-between">
-        <div>
-          <div className="mt-4 mb-6">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold mb-3">
-              <UserPlus className="w-3.5 h-3.5" />
-              Owner Registration
+    <div className="min-h-screen bg-bg text-text flex justify-center">
+      <div className="w-full max-w-[430px] min-h-screen bg-bg border-x border-line p-4 flex flex-col justify-between">
+        <div className="space-y-4">
+          <div className={`mt-2 ${enter.cardClass}`} style={enter.cardStyle(0)}>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <Badge tone="brand" className="text-[11px] py-1 px-2.5">
+                <UserPlus className="w-3.5 h-3.5" />
+                Owner Registration
+              </Badge>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                className="p-2 rounded-ctl border border-line bg-card text-text hover:bg-bg min-h-[38px] min-w-[38px] flex items-center justify-center"
+              >
+                {resolvedTheme === "dark" ? <Sun className="w-4 h-4 text-warn" /> : <Moon className="w-4 h-4 text-muted" />}
+              </button>
             </div>
-            <h1 className="text-2xl font-bold text-slate-900">Create Owner Account</h1>
-            <p className="text-sm text-slate-500 mt-1">
+            <h1 className="ss-page-title">Create Owner Account</h1>
+            <p className="text-xs text-muted mt-1">
               Sign up to create your restaurants, items, managers, and staff.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className={`ss-card space-y-3.5 ${enter.cardClass}`} style={enter.cardStyle(1)}>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+              <label className="block ss-label mb-1">Full Name</label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Aarav Sharma"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="ss-input w-full"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+              <label className="block ss-label mb-1">Email</label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="aarav@biryanihouse.in"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="ss-input w-full"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Password (min 6 chars)</label>
+              <label className="block ss-label mb-1">Password (min 6 chars)</label>
               <input
                 type="password"
                 required
@@ -77,28 +95,24 @@ export function RegisterPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="StrongPassword123!"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="ss-input w-full"
               />
             </div>
 
             {error && (
-              <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">
+              <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-2.5 ss-shake">
                 {error}
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full py-3 rounded-xl bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700 disabled:opacity-60"
-            >
-              {busy ? "Creating account..." : "Register as Owner"}
-            </button>
+            <ActionButton type="submit" loading={busy} shakeTrigger={shakeTick} className="w-full text-sm">
+              Register as Owner
+            </ActionButton>
           </form>
 
-          <div className="mt-4 text-center text-xs text-slate-600">
+          <div className="text-center text-xs text-muted">
             Already have an account?{" "}
-            <Link to="/login" className="text-emerald-700 font-semibold underline">
+            <Link to="/login" className="text-brand font-semibold underline">
               Sign in
             </Link>
           </div>

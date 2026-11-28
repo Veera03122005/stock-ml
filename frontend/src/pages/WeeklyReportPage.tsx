@@ -11,12 +11,19 @@ import {
   YAxis,
 } from "recharts";
 import { api, ApiError } from "../api/client";
+import { ActionButton } from "../components/ActionButton";
+import { CountUp } from "../components/CountUp";
+import { EmptyState } from "../components/EmptyState";
+import { SkeletonCards, SkeletonMetricGrid } from "../components/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useTheme } from "../context/ThemeContext";
+import { useToast } from "../context/ToastContext";
+import { useFirstEnter } from "../lib/motion";
 import type { WeeklyReportResponse } from "../types";
 
 function defaultWeekStartIso(): string {
   const now = new Date();
-  const day = now.getDay(); // 0=Sun..6=Sat
+  const day = now.getDay();
   const diffToPrevMon = (day === 0 ? 6 : day - 1) + 7;
   now.setDate(now.getDate() - diffToPrevMon);
   return now.toISOString().slice(0, 10);
@@ -24,17 +31,23 @@ function defaultWeekStartIso(): string {
 
 export function WeeklyReportPage() {
   const { selectedRid } = useAuth();
+  const { palette, resolvedTheme } = useTheme();
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const [weekStart, setWeekStart] = useState(defaultWeekStartIso);
   const [report, setReport] = useState<WeeklyReportResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [emailing, setEmailing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const enter = useFirstEnter(Boolean(report && !loading));
 
   useEffect(() => {
-    if (!selectedRid) return;
+    if (!selectedRid) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErr(null);
     setMsg(null);
@@ -46,7 +59,7 @@ export function WeeklyReportPage() {
   }, [selectedRid, weekStart]);
 
   if (!selectedRid) {
-    return <div className="text-sm text-slate-600 p-3">Select or create a restaurant first.</div>;
+    return <EmptyState icon={<FileText className="w-4 h-4" />} message="Select or create a restaurant first." />;
   }
 
   const handleDownloadPdf = async () => {
@@ -54,6 +67,7 @@ export function WeeklyReportPage() {
     setErr(null);
     try {
       await api.downloadWeeklyReportPdf(selectedRid, weekStart);
+      showToast("Weekly PDF downloaded", "ok");
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Could not download PDF.");
     } finally {
@@ -67,7 +81,9 @@ export function WeeklyReportPage() {
     setMsg(null);
     try {
       const res = await api.emailWeeklyReport(selectedRid, weekStart);
-      setMsg(`Weekly PDF emailed to ${res.to}.`);
+      const okMsg = `Weekly PDF emailed to ${res.to}.`;
+      setMsg(okMsg);
+      showToast(okMsg, "ok");
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Could not email report.");
     } finally {
@@ -82,14 +98,14 @@ export function WeeklyReportPage() {
           <button
             type="button"
             onClick={() => navigate("/overview")}
-            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+            className="ss-btn ss-btn-secondary min-h-[38px] px-2.5"
             aria-label="Back to Overview"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-lg font-bold text-slate-900">Weekly Owner Report</h1>
-            <p className="text-xs text-slate-500">
+            <h1 className="ss-page-title">Weekly Owner Report</h1>
+            <p className="text-xs text-muted">
               {report ? `${report.week_start} → ${report.week_end}` : "7-day operational rollup"}
             </p>
           </div>
@@ -98,145 +114,166 @@ export function WeeklyReportPage() {
           type="date"
           value={weekStart}
           onChange={(e) => setWeekStart(e.target.value)}
-          className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+          className="ss-input min-h-[38px] px-2.5 py-1 text-xs"
         />
       </div>
 
       <div className="flex gap-2">
-        <button
+        <ActionButton
           type="button"
           onClick={handleDownloadPdf}
-          disabled={downloading}
-          className="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-emerald-700 disabled:opacity-60"
+          loading={downloading}
+          icon={<Download className="w-4 h-4" />}
+          className="flex-1 text-xs"
         >
-          <Download className="w-4 h-4" />
-          {downloading ? "Generating PDF..." : "Download PDF"}
-        </button>
+          Download PDF
+        </ActionButton>
         {report?.email_enabled && (
-          <button
+          <ActionButton
             type="button"
+            variant="secondary"
             onClick={handleEmail}
-            disabled={emailing}
-            className="px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 disabled:opacity-60"
+            loading={emailing}
+            icon={<Mail className="w-4 h-4" />}
+            className="text-xs"
           >
-            <Mail className="w-4 h-4" />
-            {emailing ? "Sending..." : "Email to me"}
-          </button>
+            Email to me
+          </ActionButton>
         )}
       </div>
 
-      {err && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{err}</div>}
+      {err && <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-3 ss-shake">{err}</div>}
       {msg && (
-        <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center gap-1.5">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-3 flex items-center gap-1.5 ss-slide-in">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{msg}</span>
         </div>
       )}
 
-      {loading && <div className="text-xs text-slate-500 py-8 text-center">Building weekly report...</div>}
-
-      {report && !loading && (
-        <>
-          {/* Costs */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className="bg-white border border-slate-200 rounded-2xl p-2.5">
-              <div className="text-[10px] text-slate-500">Food Cost</div>
-              <div className="text-sm font-bold text-slate-900">₹{report.summary.food_cost.toLocaleString()}</div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-2.5">
-              <div className="text-[10px] text-slate-500">Waste Cost</div>
-              <div className="text-sm font-bold text-rose-700">₹{report.summary.waste_cost.toLocaleString()}</div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-2.5">
-              <div className="text-[10px] text-slate-500">Waste % Cost</div>
-              <div className="text-sm font-bold text-amber-700">{report.summary.waste_pct_of_food_cost}%</div>
-            </div>
-          </div>
-
-          {/* Consumption Chart */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
-            <div className="text-xs font-bold text-slate-800 mb-2">Consumption vs Previous Week</div>
-            <div className="h-44 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={report.consumption_by_item}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="item_name" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 10 }} width={32} />
-                  <Tooltip />
-                  <Bar dataKey="prev_qty" name="Prev week" fill="#94a3b8" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="qty" name="This week" fill="#059669" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Top Wasted Items */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2">
-            <div className="text-xs font-bold text-slate-800">Top 3 Wasted Items</div>
-            {report.top_wasted_items.length === 0 ? (
-              <div className="text-xs text-slate-500">No waste recorded this week.</div>
-            ) : (
-              report.top_wasted_items.map((w) => (
-                <div key={w.item_id} className="flex items-center justify-between text-xs border-t border-slate-100 pt-1.5">
-                  <span className="font-medium text-slate-800">
-                    {w.item_name} ({w.qty} {w.unit})
-                  </span>
-                  <span className="font-bold text-rose-700">₹{w.waste_cost.toLocaleString()}</span>
+      {loading ? (
+        <div className="space-y-3">
+          <SkeletonMetricGrid count={3} />
+          <SkeletonCards count={3} lines={2} />
+        </div>
+      ) : (
+        report && (
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              <div style={enter.cardStyle(0)} className={`ss-card p-3 ${enter.cardClass}`}>
+                <div className="ss-label text-[11px]">Food Cost</div>
+                <div className="text-base font-semibold tabular-nums text-text mt-0.5">
+                  ₹<CountUp value={report.summary.food_cost} format={(v) => Math.round(v).toLocaleString("en-IN")} />
                 </div>
-              ))
-            )}
-          </div>
-
-          {/* Forecast Accuracy */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2">
-            <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-              <FileText className="w-4 h-4 text-emerald-600" />
-              <span>Forecast Accuracy</span>
-            </div>
-            <p className="text-[11px] text-slate-500 italic">{report.forecast_accuracy.label}</p>
-            <div className="space-y-1">
-              {report.forecast_accuracy.items.map((a) => (
-                <div key={a.item_id} className="flex items-center justify-between text-xs border-t border-slate-100 pt-1">
-                  <span className="text-slate-700">
-                    {a.item_name} ({a.days}d)
-                  </span>
-                  <span className="font-semibold text-slate-900">
-                    {a.wape !== null ? `${(a.wape * 100).toFixed(1)}% WAPE` : "Not enough data"}
-                  </span>
+              </div>
+              <div style={enter.cardStyle(1)} className={`ss-card p-3 ${enter.cardClass}`}>
+                <div className="ss-label text-[11px]">Waste Cost</div>
+                <div className="text-base font-semibold tabular-nums text-bad mt-0.5">
+                  ₹<CountUp value={report.summary.waste_cost} format={(v) => Math.round(v).toLocaleString("en-IN")} />
                 </div>
-              ))}
+              </div>
+              <div style={enter.cardStyle(2)} className={`ss-card p-3 ${enter.cardClass}`}>
+                <div className="ss-label text-[11px]">Waste % Cost</div>
+                <div className="text-base font-semibold tabular-nums text-warn mt-0.5">
+                  <CountUp value={report.summary.waste_pct_of_food_cost} format={(v) => `${v.toFixed(1)}%`} />
+                </div>
+              </div>
             </div>
-          </div>
 
-          {/* Discipline, Stockouts & Orders */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 text-xs">
-            <div className="font-bold text-slate-800">Data Discipline &amp; Operations</div>
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg bg-slate-50 p-2">
-                <div className="text-[10px] text-slate-500">Missing Days</div>
-                <div className="font-bold text-slate-900">{report.data_discipline.missing_entry_days}</div>
-              </div>
-              <div className="rounded-lg bg-slate-50 p-2">
-                <div className="text-[10px] text-slate-500">Late Approvals</div>
-                <div className="font-bold text-slate-900">{report.data_discipline.late_approvals}</div>
-              </div>
-              <div className="rounded-lg bg-slate-50 p-2">
-                <div className="text-[10px] text-slate-500">Corrections</div>
-                <div className="font-bold text-slate-900">{report.data_discipline.corrections_made}</div>
+            <div style={enter.cardStyle(3)} className={`ss-card ${enter.cardClass}`}>
+              <div className="ss-card-title mb-2">Consumption vs Previous Week</div>
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%" key={`wr-${resolvedTheme}`}>
+                  <BarChart data={report.consumption_by_item}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={palette.line} />
+                    <XAxis dataKey="item_name" tick={{ fontSize: 10, fill: palette.muted }} />
+                    <YAxis tick={{ fontSize: 10, fill: palette.muted }} width={32} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: palette.card,
+                        borderColor: palette.line,
+                        color: palette.text,
+                        borderRadius: 12,
+                        fontSize: 12,
+                      }}
+                    />
+                    <Bar dataKey="prev_qty" name="Prev week" fill={palette.info} radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="qty" name="This week" fill={palette.brand} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
             </div>
-            {report.stockout_signals.length > 0 && (
-              <div className="text-[11px] text-amber-800 bg-amber-50 rounded-lg p-2">
-                Zero closing days: {report.stockout_signals.map((s) => `${s.item_name} (${s.zero_closing_days}d)`).join(", ")}
+
+            <div style={enter.cardStyle(4)} className={`ss-card space-y-2 ${enter.cardClass}`}>
+              <div className="ss-card-title">Top 3 Wasted Items</div>
+              {report.top_wasted_items.length === 0 ? (
+                <div className="text-xs text-muted">No waste recorded this week.</div>
+              ) : (
+                report.top_wasted_items.map((w) => (
+                  <div key={w.item_id} className="flex items-center justify-between text-xs border-t border-line pt-1.5">
+                    <span className="font-medium text-text">
+                      {w.item_name} ({w.qty} {w.unit})
+                    </span>
+                    <span className="font-semibold tabular-nums text-bad">₹{w.waste_cost.toLocaleString("en-IN")}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div style={enter.cardStyle(5)} className={`ss-card space-y-2 ${enter.cardClass}`}>
+              <div className="ss-card-title flex items-center gap-1.5">
+                <FileText className="w-4 h-4 text-brand" />
+                <span>Forecast Accuracy</span>
               </div>
-            )}
-            {report.orders_sent.length > 0 && (
-              <div className="text-[11px] text-slate-700">
-                Orders sent: {report.orders_sent.map((o) => `${o.supplier_name} (${o.count})`).join(", ")}
+              <p className="text-[11px] text-muted italic">{report.forecast_accuracy.label}</p>
+              <div className="space-y-1">
+                {report.forecast_accuracy.items.map((a) => (
+                  <div key={a.item_id} className="flex items-center justify-between text-xs border-t border-line pt-1.5">
+                    <span className="text-muted">
+                      {a.item_name} ({a.days}d)
+                    </span>
+                    <span className="font-semibold text-text">
+                      {a.wape !== null ? `${(a.wape * 100).toFixed(1)}% WAPE` : "Not enough data"}
+                    </span>
+                  </div>
+                ))}
               </div>
-            )}
-          </div>
-        </>
+            </div>
+
+            <div style={enter.cardStyle(6)} className={`ss-card space-y-2 text-xs ${enter.cardClass}`}>
+              <div className="ss-card-title">Data Discipline &amp; Operations</div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-ctl bg-bg border border-line p-2">
+                  <div className="ss-label text-[11px]">Missing Days</div>
+                  <div className="font-semibold text-text tabular-nums">
+                    <CountUp value={report.data_discipline.missing_entry_days} />
+                  </div>
+                </div>
+                <div className="rounded-ctl bg-bg border border-line p-2">
+                  <div className="ss-label text-[11px]">Late Approvals</div>
+                  <div className="font-semibold text-text tabular-nums">
+                    <CountUp value={report.data_discipline.late_approvals} />
+                  </div>
+                </div>
+                <div className="rounded-ctl bg-bg border border-line p-2">
+                  <div className="ss-label text-[11px]">Corrections</div>
+                  <div className="font-semibold text-text tabular-nums">
+                    <CountUp value={report.data_discipline.corrections_made} />
+                  </div>
+                </div>
+              </div>
+              {report.stockout_signals.length > 0 && (
+                <div className="text-[11px] text-warn bg-warn-bg border border-warn/25 rounded-ctl p-2">
+                  Zero closing days: {report.stockout_signals.map((s) => `${s.item_name} (${s.zero_closing_days}d)`).join(", ")}
+                </div>
+              )}
+              {report.orders_sent.length > 0 && (
+                <div className="text-[11px] text-muted">
+                  Orders sent: {report.orders_sent.map((o) => `${o.supplier_name} (${o.count})`).join(", ")}
+                </div>
+              )}
+            </div>
+          </>
+        )
       )}
     </div>
   );

@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, Lock, Save } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardList, FileSpreadsheet, Lock, Save } from "lucide-react";
 import { api, ApiError } from "../api/client";
+import { ActionButton } from "../components/ActionButton";
+import { Badge } from "../components/Badge";
+import { EmptyState } from "../components/EmptyState";
+import { SkeletonCards } from "../components/Skeleton";
 import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
 import { formatQty } from "../lib/format";
+import { useFirstEnter } from "../lib/motion";
 import type { DailyEntry, EntryWarning, ItemMeta } from "../types";
 
 interface DraftRow {
@@ -31,19 +37,26 @@ function localTodayIso() {
 
 export function DailyEntryPage() {
   const { selectedRid, user } = useAuth();
+  const { showToast } = useToast();
   const [entryDate, setEntryDate] = useState(localTodayIso);
   const [restaurantToday, setRestaurantToday] = useState(localTodayIso);
   const [rows, setRows] = useState<DraftRow[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saveTick, setSaveTick] = useState(0);
+  const [shakeTick, setShakeTick] = useState(0);
   const [serverWarnings, setServerWarnings] = useState<EntryWarning[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const enter = useFirstEnter(!loading && rows.length > 0);
 
   const isStaffReadOnlyDate = user?.role === "staff" && entryDate !== restaurantToday;
 
   const loadDay = async () => {
-    if (!selectedRid) return;
+    if (!selectedRid) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     setServerWarnings([]);
@@ -112,6 +125,7 @@ export function DailyEntryPage() {
     if (!selectedRid) return;
     if (isStaffReadOnlyDate) {
       setError("Only today can be edited.");
+      setShakeTick((k) => k + 1);
       return;
     }
     setError(null);
@@ -137,12 +151,14 @@ export function DailyEntryPage() {
     if (missingRows.length > 0) {
       const missingNames = missingRows.map((r) => r.name).join(", ");
       setError(`Not saved — enter closing for: ${missingNames}.`);
+      setShakeTick((k) => k + 1);
       return;
     }
 
     const readyRows = editable.filter((r) => r.closing.trim() !== "");
     if (readyRows.length === 0) {
       setError("Enter closing quantity for at least one item before saving.");
+      setShakeTick((k) => k + 1);
       return;
     }
 
@@ -151,6 +167,7 @@ export function DailyEntryPage() {
     );
     if (negativeRows.length > 0) {
       setError(`Not saved — negative consumption for: ${negativeRows.map((r) => r.name).join(", ")}.`);
+      setShakeTick((k) => k + 1);
       return;
     }
 
@@ -166,59 +183,68 @@ export function DailyEntryPage() {
     try {
       const res = await api.saveEntries(selectedRid, entryDate, payload);
       setServerWarnings(res.warnings || []);
-      setMessage(`Saved ${res.entries.length} item entries for ${entryDate}.`);
+      const okMsg = `Saved ${res.entries.length} item entries for ${entryDate}.`;
+      setMessage(okMsg);
+      setSaveTick((k) => k + 1);
+      showToast(okMsg, "ok");
       await loadDay();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save entries.");
+      setShakeTick((k) => k + 1);
     } finally {
       setSaving(false);
     }
   };
 
   if (!selectedRid) {
-    return <div className="text-sm text-slate-600 p-3">Select or create a restaurant first.</div>;
+    return <EmptyState icon={<ClipboardList className="w-4 h-4" />} message="Select or create a restaurant first." />;
   }
 
   return (
-    <form onSubmit={handleSaveAll} className="space-y-3">
+    <form onSubmit={handleSaveAll} className="space-y-3.5">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">Daily Stock Entry</h1>
-          <p className="text-xs text-slate-500">Enter closing weights &amp; waste; consumption calculates live.</p>
+          <h1 className="ss-page-title">Daily Stock Entry</h1>
+          <p className="text-xs text-muted">Enter closing weights &amp; waste; consumption calculates live.</p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <Link
             to="/imports"
-            className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+            className="ss-btn ss-btn-secondary min-h-[38px] px-2.5 text-xs bg-brand-soft border-brand/25 text-brand"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            Upload sheet
+            Upload
           </Link>
           <input
             type="date"
             value={entryDate}
             onChange={(e) => setEntryDate(e.target.value)}
-            className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-medium bg-white"
+            className="ss-input min-h-[38px] px-2.5 py-1 text-xs font-medium"
           />
         </div>
       </div>
 
       {isStaffReadOnlyDate && (
-        <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center gap-2">
+        <div className="text-xs text-warn bg-warn-bg border border-warn/25 rounded-ctl p-3 flex items-center gap-2">
           <Lock className="w-4 h-4 shrink-0" />
           <span>Only today can be edited. Viewing {entryDate} in read-only mode.</span>
         </div>
       )}
 
-      {error && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{error}</div>}
+      {error && (
+        <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-3 flex items-center gap-2 ss-shake">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
       {message && (
-        <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-center gap-2">
+        <div className="text-xs text-ok bg-ok-bg border border-ok/25 rounded-ctl p-3 flex items-center gap-2 ss-slide-in">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{message}</span>
         </div>
       )}
       {serverWarnings.length > 0 && (
-        <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1">
+        <div className="text-xs text-warn bg-warn-bg border border-warn/25 rounded-ctl p-3 space-y-1">
           {serverWarnings.map((w, i) => (
             <div key={i} className="flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -229,14 +255,15 @@ export function DailyEntryPage() {
       )}
 
       {loading ? (
-        <div className="text-xs text-slate-500 py-8 text-center">Loading items...</div>
+        <SkeletonCards count={4} lines={2} />
       ) : rows.length === 0 ? (
-        <div className="text-xs text-slate-500 bg-white border border-slate-200 rounded-2xl p-4">
-          No active items in this restaurant yet. Ask the Owner to add items first.
-        </div>
+        <EmptyState
+          icon={<ClipboardList className="w-4 h-4" />}
+          message="No active items in this restaurant yet. Ask the Owner to add items first."
+        />
       ) : (
         <div className="space-y-3">
-          {rows.map((r) => {
+          {rows.map((r, idx) => {
             const hasClosing = r.closing.trim() !== "";
             const opening = num(r.opening);
             const delivered = num(r.delivered);
@@ -254,35 +281,26 @@ export function DailyEntryPage() {
             return (
               <div
                 key={r.item_id}
-                className={`rounded-2xl border p-3.5 bg-white space-y-2.5 ${
-                  negConsumption || r.inline_error ? "border-rose-300 bg-rose-50/30" : "border-slate-200"
+                style={enter.cardStyle(idx)}
+                className={`ss-card space-y-2.5 ${enter.cardClass} ${
+                  negConsumption || r.inline_error ? "border-bad/50 ss-shake" : ""
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="font-semibold text-sm text-slate-900">
-                      {r.name} <span className="text-xs text-slate-500 font-normal">({r.unit})</span>
+                    <div className="ss-card-title">
+                      {r.name} <span className="ss-unit">({r.unit})</span>
                     </div>
                     {r.yesterday_closing !== null && (
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-[11px] text-muted">
                         Yesterday closing: {formatQty(r.yesterday_closing, r.unit)} {r.unit}
                       </div>
                     )}
                   </div>
                   {r.status ? (
-                    <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                        r.status === "approved"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {r.status}
-                    </span>
+                    <Badge tone={r.status === "approved" ? "ok" : "warn"}>{r.status}</Badge>
                   ) : (
-                    <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                      new
-                    </span>
+                    <Badge tone="info">new</Badge>
                   )}
                 </div>
 
@@ -296,9 +314,10 @@ export function DailyEntryPage() {
                     ] as const
                   ).map(([field, label, placeholder]) => (
                     <label key={field} className="block">
-                      <span className="text-[11px] font-medium text-slate-600">{label}</span>
+                      <span className="ss-label">{label}</span>
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="0.1"
                         min="0"
                         placeholder={placeholder}
@@ -306,43 +325,43 @@ export function DailyEntryPage() {
                         readOnly={locked}
                         value={r[field]}
                         onChange={(e) => updateField(r.item_id, field, e.target.value)}
-                        className={`mt-0.5 w-full rounded-lg border px-2.5 py-1.5 text-sm disabled:bg-slate-100 ${
-                          field === "closing" && r.inline_error ? "border-rose-400" : "border-slate-300"
+                        className={`ss-input mt-0.5 w-full ${
+                          field === "closing" && r.inline_error ? "border-bad" : ""
                         }`}
                       />
+                      {field === "closing" && r.inline_error && (
+                        <div className="mt-1 text-[11px] text-bad flex items-center gap-1 font-medium">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          {r.inline_error}
+                        </div>
+                      )}
                     </label>
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-xs">
-                  <span className="text-slate-500">Live consumption</span>
+                <div className="flex items-center justify-between pt-2 border-t border-line text-xs">
+                  <span className="text-muted">Live consumption</span>
                   <span
-                    className={`font-bold ${
+                    className={`font-semibold tabular-nums ${
                       consumption === null
-                        ? "text-slate-400"
+                        ? "text-muted"
                         : negConsumption
-                        ? "text-rose-700"
-                        : "text-slate-900"
+                        ? "text-bad"
+                        : "text-text"
                     }`}
                   >
                     {consumption === null ? "—" : `${formatQty(consumption, r.unit)} ${r.unit}`}
                   </span>
                 </div>
 
-                {r.inline_error && (
-                  <div className="text-[11px] text-rose-700 flex items-center gap-1 font-medium">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    {r.inline_error}
-                  </div>
-                )}
                 {negConsumption && (
-                  <div className="text-[11px] text-rose-700 flex items-center gap-1">
+                  <div className="text-[11px] text-bad flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     Consumption cannot be negative. Check closing or delivered.
                   </div>
                 )}
                 {mismatch && !negConsumption && !r.inline_error && (
-                  <div className="text-[11px] text-amber-700 flex items-center gap-1">
+                  <div className="text-[11px] text-warn flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     Opening differs &gt;5% from yesterday&apos;s closing ({formatQty(r.yesterday_closing, r.unit)}).
                   </div>
@@ -352,14 +371,17 @@ export function DailyEntryPage() {
           })}
 
           {!isStaffReadOnlyDate && (
-            <button
+            <ActionButton
               type="submit"
-              disabled={saving}
-              className="w-full py-3 rounded-xl bg-emerald-600 text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-60"
+              loading={saving}
+              successTrigger={saveTick}
+              successLabel="Saved"
+              shakeTrigger={shakeTick}
+              icon={<Save className="w-4 h-4" />}
+              className="w-full text-sm"
             >
-              <Save className="w-4 h-4" />
-              {saving ? "Saving..." : "Save Day"}
-            </button>
+              Save Day
+            </ActionButton>
           )}
         </div>
       )}

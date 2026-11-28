@@ -1,8 +1,142 @@
+@import "./styles/tokens.css";
+@import "./styles/motion.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-  -webkit-tap-highlight-color: transparent;
+@layer base {
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background-color: var(--bg);
+    color: var(--text);
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  }
+}
+
+@layer components {
+  .ss-card {
+    background-color: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+    padding: 14px;
+    transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  }
+
+  .ss-input {
+    min-height: 42px;
+    border-radius: var(--radius-ctl);
+    border: 1px solid var(--line);
+    background-color: var(--card);
+    color: var(--text);
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+
+  .ss-input::placeholder {
+    color: var(--muted);
+  }
+
+  .ss-input:disabled,
+  .ss-input[readonly] {
+    background-color: var(--bg);
+    opacity: 0.72;
+  }
+
+  .ss-input:focus-visible,
+  button:focus-visible,
+  select:focus-visible,
+  a:focus-visible {
+    outline: none;
+    box-shadow: var(--focus);
+  }
+
+  .ss-btn {
+    min-height: 42px;
+    border-radius: var(--radius-ctl);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 14px;
+    transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .ss-btn-primary {
+    background-color: var(--brand);
+    color: var(--on-brand);
+  }
+
+  .ss-btn-primary:hover:not(:disabled) {
+    background-color: var(--brand-hover);
+  }
+
+  .ss-btn-secondary {
+    background-color: transparent;
+    border: 1px solid var(--line);
+    color: var(--text);
+  }
+
+  .ss-btn-secondary:hover:not(:disabled) {
+    background-color: var(--bg);
+  }
+
+  .ss-btn-destructive {
+    background-color: var(--bad);
+    color: var(--on-brand);
+  }
+
+  .ss-btn:disabled {
+    opacity: 0.6;
+  }
+
+  .ss-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    line-height: 1.4;
+  }
+
+  .ss-page-title {
+    font-size: 20px;
+    line-height: 1.25;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .ss-card-title {
+    font-size: 15px;
+    line-height: 1.35;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .ss-key-number {
+    font-size: 21px;
+    line-height: 1.2;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+
+  .ss-unit {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+
+  .ss-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+  }
 }
