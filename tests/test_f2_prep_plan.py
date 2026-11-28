@@ -62,7 +62,7 @@ def test_prep_plan_formula_waste_cap_and_non_negative(client, world, monkeypatch
     monkeypatch.setattr(
         prep_mod,
         "predict_for_restaurant",
-        lambda db, restaurant, target_date: {
+        lambda db, restaurant, target_date, **kw: {
             "restaurant_id": restaurant.id,
             "target_date": target_date.isoformat(),
             "weather": {"temp_max": 29.0, "precipitation": 0.0, "heavy_rain": False},

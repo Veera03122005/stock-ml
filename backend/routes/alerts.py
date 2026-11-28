@@ -78,7 +78,7 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
         (e.item_id, e.entry_date): e for e in entries
     }
 
-    forecast_payload = predict_for_restaurant(db=db, restaurant=restaurant, target_date=target_date)
+    forecast_payload = predict_for_restaurant(db=db, restaurant=restaurant, target_date=target_date, persist=False)
     preds_by_item = {int(p["item_id"]): p for p in forecast_payload.get("predictions", [])}
 
     alerts: list[dict] = []

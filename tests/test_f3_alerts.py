@@ -82,7 +82,7 @@ def test_all_alert_rules_trigger_on_fixtures_and_quiet_on_clean(client, world, m
     monkeypatch.setattr(
         alerts_mod,
         "predict_for_restaurant",
-        lambda db, restaurant, target_date: {
+        lambda db, restaurant, target_date, **kw: {
             "predictions": [
                 {"item_id": it1, "predicted_consumption": 10.0},
                 {"item_id": it2, "predicted_consumption": 10.0},

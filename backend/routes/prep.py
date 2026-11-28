@@ -61,7 +61,7 @@ def _prep_reason(
 
 def compute_prep_plan(db, restaurant, target_date: date) -> dict:
     """Compute today's prep quantities and stock shortfalls for a restaurant."""
-    forecast_payload = predict_for_restaurant(db=db, restaurant=restaurant, target_date=target_date)
+    forecast_payload = predict_for_restaurant(db=db, restaurant=restaurant, target_date=target_date, persist=False)
     items_by_id = {
         it.id: it
         for it in db.query(Item).filter(Item.restaurant_id == restaurant.id).all()

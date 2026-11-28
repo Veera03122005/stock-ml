@@ -42,3 +42,12 @@
 
 ## Step 6 (3:40 – 4:00) — Multi-Tenant Isolation Check
 1. Demonstrate that a Manager assigned to Restaurant 1 receives `403 Forbidden` if attempting to access Restaurant 2 or Owner-only routes (enforced server-side via `require_restaurant_access` and `require_role`, verified by `tests/test_isolation.py` and `tests/test_access_matrix.py`).
+
+---
+
+## Addendum v3 Walkthrough (5 New Operational Features)
+1. **Upload Sheet / Photo (`/imports` from Daily Entry):** Tap **Upload sheet**, download the pre-filled `.xlsx` template, upload a `.csv`/`.xlsx` (or photo/PDF ledger; rows parsed by AI show `"Read by AI, please check"`), verify fuzzy item matches & edit any cells, then click **Commit Import as Submitted** and approve on **Approvals**.
+2. **Today's Prep Plan (`/overview` and `/predictions`):** View the **Today's Prep Plan** card at the top showing `prep_qty`, `usable_stock`, `shortfall` ("Order or move stock now"), and tap **Print** for a kitchen sheet.
+3. **Operational Alerts (Bell icon → `/alerts`):** Check the top-bar notification bell badge count, open **Alerts** sorted `high -> medium -> low`, jump to `/orders` or `/approvals`, or tap **×** to dismiss an alert for today.
+4. **Supplier Order Messages (`/items` + `/orders`):** Add a supplier on **Items** and link an ingredient, then open **Order List**, tap **Send to suppliers**, edit quantities, and send a price-free **WhatsApp**, **SMS**, or **Copy** message (recording the purchase order + history).
+5. **Weekly Owner Report (`/overview` → **Weekly PDF** or `/reports/weekly`):** Pick a week, review food vs waste cost, top 3 wasted items, walk-forward causal WAPE accuracy, and tap **Download PDF**.
