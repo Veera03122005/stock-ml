@@ -110,7 +110,7 @@ def get_holidays_for_year(
             return json.loads(cached.payload_json)
 
         result: dict[str, dict] = {}
-        api_key = os.getenv("CALENDARIFIC_API_KEY", Config.CALENDARIFIC_API_KEY).strip()
+        api_key = os.getenv("CALENDARIFIC_API_KEY", "").strip()
 
         # 1. Calendarific API (if key configured)
         if api_key:

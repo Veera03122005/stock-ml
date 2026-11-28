@@ -7,7 +7,7 @@ services:
       pip install -r requirements.txt
       if [ -f frontend/package.json ]; then cd frontend && npm ci && npm run build && cd ..; fi
       python -c "from backend.db import init_db; init_db()"
-    startCommand: gunicorn "backend.app:create_app()" --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    startCommand: gunicorn "backend.app:create_app()" --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
@@ -24,9 +24,19 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: CALENDARIFIC_API_KEY
+        sync: false
       - key: DEMO_CITY
         value: Hyderabad
       - key: DEMO_COUNTRY_CODE
         value: IN
+      - key: DEMO_OWNER_PASSWORD
+        sync: false
+      - key: DEMO_MANAGER_PASSWORD
+        sync: false
+      - key: DEMO_STAFF_PASSWORD
+        sync: false
       - key: CORS_ORIGINS
         value: "*"

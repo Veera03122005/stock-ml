@@ -1,10 +1,12 @@
 """B2 tests: Restaurants (with geocode cache/disambiguation), Items CRUD, Users CRUD."""
 
 from unittest.mock import patch
-from tests.conftest import auth_header
+from backend.external import geocode as _geocode_mod
+from tests.conftest import ORIGINAL_GEOCODE_CITY, auth_header
 
 
-def test_geocode_and_restaurant_creation_with_cache_and_disambiguation(client, world):
+def test_geocode_and_restaurant_creation_with_cache_and_disambiguation(client, world, monkeypatch):
+    monkeypatch.setattr(_geocode_mod, "geocode_city", ORIGINAL_GEOCODE_CITY)
     owner_h = auth_header(world["tokens"]["owner_a"])
     fake_api_resp = {
         "results": [

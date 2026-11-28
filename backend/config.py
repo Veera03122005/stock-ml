@@ -42,9 +42,53 @@ class Config:
     DEMO_STAFF_PASSWORD: str = os.getenv("DEMO_STAFF_PASSWORD", "DemoStaff123!")
 
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     CALENDARIFIC_API_KEY: str = os.getenv("CALENDARIFIC_API_KEY", "")
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "*")
 
     MODELS_DIR: Path = BASE_DIR / "models_store"
     RESULTS_DIR: Path = BASE_DIR / "results"
     CONFIG_DIR: Path = BASE_DIR / "config"
+
+
+_DEFAULT_SECRETS = {
+    "",
+    "dev-secret-key-smartstock-change-me-32b",
+    "dev-jwt-secret-key-smartstock-change-me-32b",
+    "change-me-in-production",
+    "change-me-jwt-secret-key",
+    "dev-secret-key-smartstock-local-32bytes",
+    "dev-jwt-secret-smartstock-local-32bytes",
+}
+_DEFAULT_DEMO_PASSWORDS = {
+    "",
+    "DemoOwner123!",
+    "DemoManager123!",
+    "DemoStaff123!",
+}
+
+
+def validate_production_config() -> None:
+    """Fail fast in production if secrets or demo passwords remain unset or default."""
+    env = os.getenv("FLASK_ENV", Config.FLASK_ENV).strip().lower()
+    if env != "production":
+        return
+
+    secret_key = os.getenv("SECRET_KEY", Config.SECRET_KEY).strip()
+    jwt_secret = os.getenv("JWT_SECRET", Config.JWT_SECRET).strip()
+    if secret_key in _DEFAULT_SECRETS:
+        raise RuntimeError("Production configuration error: SECRET_KEY must be set to a non-default secret.")
+    if jwt_secret in _DEFAULT_SECRETS:
+        raise RuntimeError("Production configuration error: JWT_SECRET must be set to a non-default secret.")
+
+    for var_name, fallback in (
+        ("DEMO_OWNER_PASSWORD", Config.DEMO_OWNER_PASSWORD),
+        ("DEMO_MANAGER_PASSWORD", Config.DEMO_MANAGER_PASSWORD),
+        ("DEMO_STAFF_PASSWORD", Config.DEMO_STAFF_PASSWORD),
+    ):
+        val = os.getenv(var_name, fallback).strip()
+        if val in _DEFAULT_DEMO_PASSWORDS:
+            raise RuntimeError(f"Production configuration error: {var_name} must not use the default password.")
+
+
+validate_production_config()

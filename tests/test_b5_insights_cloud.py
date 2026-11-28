@@ -98,4 +98,70 @@ def test_cloud_config_database_url_and_render_yaml():
     assert render_path.is_file()
     content = render_path.read_text(encoding="utf-8")
     assert "backend.app:create_app()" in content
+    assert "--workers 1 --threads 4" in content
     assert "DATABASE_URL" in content
+    for key in ("DEMO_OWNER_PASSWORD", "DEMO_MANAGER_PASSWORD", "DEMO_STAFF_PASSWORD", "CALENDARIFIC_API_KEY", "GEMINI_MODEL"):
+        assert key in content
+
+
+def test_gemini_reads_model_from_config(monkeypatch):
+    ctx = {
+        "for_date": "2026-11-28",
+        "orders_to_place": [{"item_name": "Chicken", "unit": "kg", "order_qty": 30.0, "cover_days": 1}],
+        "rising_waste_items": [{"item_name": "Chicken", "unit": "kg", "predicted_waste": 1.5, "prep_less_qty": 1.5}],
+        "weather": {"temp_max": 31.0, "precipitation": 0.0, "heavy_rain": False},
+        "holiday": {"is_holiday": False, "days_to_next_holiday": 4},
+    }
+    fake_resp = SimpleNamespace(text="- Order 30 kg Chicken.\n- Prep less.\n- Dry.\n- Rotate.")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    from backend.config import Config
+    monkeypatch.setattr(Config, "GEMINI_MODEL", "gemini-2.5-flash")
+    with patch("google.genai.Client") as mock_client:
+        mock_client.return_value.models.generate_content.return_value = fake_resp
+        generate_advice(ctx, api_key="fake-test-key")
+        assert mock_client.return_value.models.generate_content.call_args.kwargs["model"] == "gemini-2.5-flash"
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3-flash-preview")
+    with patch("google.genai.Client") as mock_client:
+        mock_client.return_value.models.generate_content.return_value = fake_resp
+        generate_advice(ctx, api_key="fake-test-key")
+        assert mock_client.return_value.models.generate_content.call_args.kwargs["model"] == "gemini-3-flash-preview"
+
+
+def test_production_safety_checks_and_no_startup_seed(tmp_path, monkeypatch):
+    import pytest
+    from backend.app import create_app
+    from backend.config import validate_production_config
+    from backend.db import SessionLocal, engine
+    from backend.models import User
+
+    monkeypatch.setenv("FLASK_ENV", "production")
+    monkeypatch.setenv("SECRET_KEY", "prod-strong-secret-key-at-least-32-bytes")
+    monkeypatch.setenv("JWT_SECRET", "prod-strong-jwt-secret-at-least-32-bytes")
+    monkeypatch.setenv("DEMO_OWNER_PASSWORD", "ProdOwner#2026Strong!")
+    monkeypatch.setenv("DEMO_MANAGER_PASSWORD", "ProdMgr#2026Strong!")
+    monkeypatch.setenv("DEMO_STAFF_PASSWORD", "ProdStaff#2026Strong!")
+    validate_production_config()
+
+    # Default JWT_SECRET -> raises
+    monkeypatch.setenv("JWT_SECRET", "change-me-jwt-secret-key")
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        validate_production_config()
+    monkeypatch.setenv("JWT_SECRET", "prod-strong-jwt-secret-at-least-32-bytes")
+
+    # Default DEMO_OWNER_PASSWORD -> raises
+    monkeypatch.setenv("DEMO_OWNER_PASSWORD", "DemoOwner123!")
+    with pytest.raises(RuntimeError, match="DEMO_OWNER_PASSWORD"):
+        validate_production_config()
+    monkeypatch.setenv("DEMO_OWNER_PASSWORD", "ProdOwner#2026Strong!")
+
+    # In production mode, create_app skips seed_if_empty()
+    db_file = tmp_path / "prod_empty.db"
+    create_app({"DATABASE_URL": f"sqlite:///{db_file.as_posix()}"})
+    db = SessionLocal()
+    try:
+        assert db.query(User).count() == 0
+    finally:
+        db.close()
+        SessionLocal.remove()
+        engine.dispose()

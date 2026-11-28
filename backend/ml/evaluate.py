@@ -28,7 +28,7 @@ from backend.ml.features import (
     compute_causal_features_for_date,
     load_weather_and_holidays_for_range,
 )
-from backend.ml.orders import calculate_order_line, round_up_unit
+from backend.ml.orders import calculate_order_line, compute_shelf_bucket_z, round_up_unit
 from backend.ml.train import get_split_dates
 from backend.models import DailyEntry, Item, Restaurant
 from backend.seed.demo import (
@@ -1064,12 +1064,14 @@ def run_evaluation(
             if row_15:
                 vals_15 = [float(x.split(":")[1]) for x in row_15["selected_z"].split(",")]
                 z_15_map = {it.name: v for it, v in zip(items, vals_15)}
+                bucket_15_map = compute_shelf_bucket_z(z_15_map, items_meta=items)
                 (m_dir / "order_z_policy.json").write_text(
                     json.dumps(
                         {
                             "margin_multiplier": 1.5,
                             "selection_window": f"val ({val_start.isoformat()}..{val_end.isoformat()})",
                             "per_item_z": z_15_map,
+                            "shelf_bucket_z": bucket_15_map,
                         },
                         indent=2,
                     )

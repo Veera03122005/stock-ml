@@ -1,11 +1,12 @@
 """Flask application entry point, error handlers, SPA static serving, and seed hook."""
 
 from pathlib import Path
+import os
 from flask import Flask, jsonify, send_from_directory
 from flask_cors import CORS
 
 from backend.auth.access import error_response
-from backend.config import BASE_DIR, Config
+from backend.config import BASE_DIR, Config, validate_production_config
 from backend.db import SessionLocal, check_db_health, configure_db, init_db
 from backend.models import User
 from backend.routes.auth import auth_bp
@@ -51,8 +52,12 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     CORS(app, resources={r"/api/*": {"origins": Config.CORS_ORIGINS}})
 
-    init_db()
     if not app.config.get("TESTING"):
+        validate_production_config()
+
+    init_db()
+    flask_env = os.getenv("FLASK_ENV", Config.FLASK_ENV).strip().lower()
+    if not app.config.get("TESTING") and flask_env != "production":
         seed_if_empty()
 
     app.register_blueprint(auth_bp)

@@ -111,12 +111,13 @@ def test_live_order_engine_loads_15x_per_item_z_policy(app, world):
     from datetime import date, timedelta
     from backend.db import SessionLocal
     from backend.ml.orders import generate_orders_for_restaurant, load_order_z_policy
-    from backend.models import DailyEntry, Restaurant
+    from backend.models import DailyEntry, Item, Restaurant
 
     policy = load_order_z_policy()
-    assert policy.get("chicken") == 0.5
-    assert policy.get("fish") == 0.0
-    assert policy.get("tomato") == 1.5
+    assert policy["per_item_z"].get("chicken") == 0.5
+    assert policy["per_item_z"].get("fish") == 0.0
+    assert policy["per_item_z"].get("tomato") == 1.5
+    assert policy["shelf_bucket_z"] == {"le_1": 0.5, "2_to_7": 1.39, "gt_7": 1.28}
 
     db = SessionLocal()
     try:
@@ -149,6 +150,7 @@ def test_live_order_engine_loads_15x_per_item_z_policy(app, world):
         preds_tomorrow = today + timedelta(days=1)
         out = generate_orders_for_restaurant(db, rest, preds_tomorrow)
         chicken_order = next(o for o in out["orders"] if o["item_id"] == chicken_id)
+        assert chicken_order["z_source"] == "item"
         # Verify safety uses z=0.5 (1.5x policy) rather than legacy 0.84 heuristic
         from backend.ml.forecast import predict_for_restaurant
 
@@ -156,5 +158,64 @@ def test_live_order_engine_loads_15x_per_item_z_policy(app, world):
         sigma = next(p["_sigma"] for p in p_res["predictions"] if p["item_id"] == chicken_id)
         assert sigma > 0
         assert chicken_order["safety"] == round(0.5 * sigma, 2)
+
+        # Renamed item ("Chicken breast", shelf 1) + unseen 2-7d item must use shelf_bucket_z, never 0.84
+        breast = Item(
+            restaurant_id=r1,
+            name="Chicken breast",
+            unit="kg",
+            shelf_life_days=1,
+            delivery_gap_days=1,
+            cost_per_unit=300.0,
+            is_active=True,
+        )
+        paneer = Item(
+            restaurant_id=r1,
+            name="Paneer",
+            unit="kg",
+            shelf_life_days=5,
+            delivery_gap_days=2,
+            cost_per_unit=350.0,
+            is_active=True,
+        )
+        db.add_all([breast, paneer])
+        db.flush()
+        for idx_off, offset in enumerate(range(1, 10)):
+            d = today - timedelta(days=offset)
+            for it, base_c in ((breast, 20.0), (paneer, 12.0)):
+                cons = base_c + (2.0 if idx_off % 2 == 0 else 0.0)
+                db.add(
+                    DailyEntry(
+                        restaurant_id=r1,
+                        item_id=it.id,
+                        entry_date=d,
+                        opening=2.0,
+                        delivered=30.0,
+                        closing=2.0,
+                        wasted=0.5,
+                        consumption=cons,
+                        status="approved",
+                        entered_by=world["users"]["staff1"],
+                        entered_by_role="staff",
+                        approved_by=world["users"]["mgr1"],
+                    )
+                )
+        db.commit()
+
+        out2 = generate_orders_for_restaurant(db, rest, preds_tomorrow)
+        p_res2 = predict_for_restaurant(db, rest, preds_tomorrow, persist=False)
+        b_order = next(o for o in out2["orders"] if o["item_id"] == breast.id)
+        p_order = next(o for o in out2["orders"] if o["item_id"] == paneer.id)
+        b_sigma = next(p["_sigma"] for p in p_res2["predictions"] if p["item_id"] == breast.id)
+        p_sigma = next(p["_sigma"] for p in p_res2["predictions"] if p["item_id"] == paneer.id)
+
+        assert b_order["z_source"] == "shelf_bucket"
+        assert b_sigma > 0
+        assert b_order["safety"] == round(0.5 * b_sigma, 2)
+        assert b_order["safety"] != round(0.84 * b_sigma, 2)
+
+        assert p_order["z_source"] == "shelf_bucket"
+        assert p_sigma > 0
+        assert p_order["safety"] == round(1.39 * (2 ** 0.5) * p_sigma, 2)
     finally:
         db.close()

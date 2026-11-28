@@ -10,5 +10,10 @@
     "Cooking oil": 1.28,
     "Onion": 1.28,
     "Tomato": 1.5
+  },
+  "shelf_bucket_z": {
+    "le_1": 0.5,
+    "2_to_7": 1.39,
+    "gt_7": 1.28
   }
 }
