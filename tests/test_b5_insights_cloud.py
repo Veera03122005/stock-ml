@@ -233,6 +233,9 @@ def test_cloud_config_database_url_and_render_yaml():
     assert "backend.app:create_app()" in content
     assert "--workers 1 --threads 4" in content
     assert "DATABASE_URL" in content
+    assert "region: singapore" in content
+    assert "healthCheckPath: /api/health" in content
+    assert "VITE_DEMO_MODE" in content
     for key in ("DEMO_OWNER_PASSWORD", "DEMO_MANAGER_PASSWORD", "DEMO_STAFF_PASSWORD", "CALENDARIFIC_API_KEY", "GEMINI_MODEL"):
         assert key in content
 

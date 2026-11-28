@@ -76,9 +76,12 @@ DATABASE_URL=sqlite:///smartstock.db
 
 ## Cloud Deployment (Render + Postgres)
 
-- Defined in `render.yaml`.
+- Defined in `render.yaml` (`region: singapore`, `healthCheckPath: /api/health`).
 - Set `DATABASE_URL` to a Supabase or Neon PostgreSQL connection string (so owner sign-ups survive Render restarts).
-- Flask serves the built React app from `frontend/dist/` on the same origin and seeds the demo dataset once automatically if the `users` table is empty.
+- Set `CORS_ORIGINS` explicitly in production (do **not** use `*`): include your Render URL plus the Capacitor Android APK origins:
+  `https://<your-render-service>.onrender.com,https://localhost,capacitor://localhost`.
+- Set `VITE_DEMO_*` in Render env vars (`sync: false` in `render.yaml`) so Vite embeds them during the `npm run build` step if demo quick-fill is enabled.
+- Flask serves the built React app from `frontend/dist/` on the same origin; in `FLASK_ENV=production`, startup auto-seeding is disabled, so seed Postgres upfront via `python -m backend.seed.demo`.
 - Cloud URL: `https://<your-render-service>.onrender.com` (configure after connecting your repo on Render).
 
 ---

@@ -2,16 +2,17 @@ services:
   - type: web
     name: smartstock-ai
     runtime: python
+    region: singapore
     plan: free
     buildCommand: |
       pip install -r requirements.lock
-      if [ -f frontend/package.json ]; then cd frontend && npm ci && npm run build && cd ..; fi
+      if [ -f frontend/package.json ]; then cd frontend && npm ci --include=dev && npm run build && cd ..; fi
       python -c "from backend.db import init_db; init_db()"
     startCommand: gunicorn "backend.app:create_app()" --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.9
+        value: 3.12.10
       - key: FLASK_ENV
         value: production
       - key: SEED
@@ -21,6 +22,8 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
         sync: false
       - key: GEMINI_API_KEY
         sync: false
@@ -38,5 +41,17 @@ services:
         sync: false
       - key: DEMO_STAFF_PASSWORD
         sync: false
-      - key: CORS_ORIGINS
+      - key: VITE_DEMO_MODE
+        sync: false
+      - key: VITE_DEMO_OWNER_EMAIL
+        sync: false
+      - key: VITE_DEMO_OWNER_PASSWORD
+        sync: false
+      - key: VITE_DEMO_MANAGER_EMAIL
+        sync: false
+      - key: VITE_DEMO_MANAGER_PASSWORD
+        sync: false
+      - key: VITE_DEMO_STAFF_EMAIL
+        sync: false
+      - key: VITE_DEMO_STAFF_PASSWORD
         sync: false
