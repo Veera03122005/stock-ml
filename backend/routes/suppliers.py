@@ -17,6 +17,7 @@ from backend.auth.access import (
 )
 from backend.ml.orders import generate_orders_for_restaurant
 from backend.models import AuditLog, Item, PurchaseOrder, Supplier, User
+from backend.routes.alerts import invalidate_operational_caches
 
 suppliers_bp = Blueprint("suppliers", __name__)
 
@@ -347,6 +348,7 @@ def create_purchase_order(rid: int):
             at=datetime.now(timezone.utc),
         )
     )
+    invalidate_operational_caches(g.db, rid)
     g.db.commit()
     g.db.refresh(po)
 

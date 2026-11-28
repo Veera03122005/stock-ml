@@ -23,6 +23,7 @@ from backend.auth.access import (
 )
 from backend.llm.gemini import extract_stock_rows_from_images
 from backend.models import AuditLog, DailyEntry, ImportJob, Item
+from backend.routes.alerts import invalidate_operational_caches
 
 imports_bp = Blueprint("imports", __name__)
 
@@ -698,6 +699,7 @@ def commit_import(rid: int, import_id: int):
             at=datetime.now(timezone.utc),
         )
     )
+    invalidate_operational_caches(g.db, rid)
     g.db.commit()
 
     return (

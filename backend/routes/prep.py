@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import json
 from zoneinfo import ZoneInfo
 
 from flask import Blueprint, g, jsonify, request
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from backend.auth.access import (
     error_response,
@@ -14,7 +17,7 @@ from backend.auth.access import (
     require_role,
 )
 from backend.ml.forecast import predict_for_restaurant
-from backend.models import DailyEntry, Item
+from backend.models import DailyEntry, ExternalCache, Item
 
 prep_bp = Blueprint("prep", __name__)
 
@@ -163,6 +166,21 @@ def compute_prep_plan(db, restaurant, target_date: date) -> dict:
     }
 
 
+def _prep_fingerprint(db, rid: int) -> str:
+    cnt, max_upd = (
+        db.query(func.count(DailyEntry.id), func.max(DailyEntry.updated_at))
+        .filter(DailyEntry.restaurant_id == rid)
+        .first()
+    )
+    item_cnt = (
+        db.query(func.count(Item.id))
+        .filter(Item.restaurant_id == rid, Item.is_active.is_(True))
+        .scalar()
+        or 0
+    )
+    return f"{cnt}:{item_cnt}:{max_upd.isoformat() if max_upd else 'none'}"
+
+
 @prep_bp.get("/api/restaurants/<int:rid>/prep-plan")
 @require_role("owner", "manager")
 @require_restaurant_access("rid")
@@ -176,5 +194,27 @@ def get_prep_plan(rid: int):
     else:
         target_date = _today_in_tz(g.restaurant.timezone)
 
+    cache_key = f"prep:{rid}:{target_date.isoformat()}"
+    fp = _prep_fingerprint(g.db, rid)
+    cached = g.db.query(ExternalCache).filter(ExternalCache.key == cache_key).first()
+    if cached:
+        try:
+            blob = json.loads(cached.payload_json)
+            if blob.get("fp") == fp and isinstance(blob.get("payload"), dict):
+                return jsonify(redact_costs(blob["payload"], g.current_user.role)), 200
+        except Exception:
+            pass
+
     payload = compute_prep_plan(g.db, g.restaurant, target_date)
+    try:
+        g.db.merge(
+            ExternalCache(
+                key=cache_key,
+                payload_json=json.dumps({"fp": fp, "payload": payload}),
+                fetched_at=datetime.now(timezone.utc),
+            )
+        )
+        g.db.commit()
+    except IntegrityError:
+        g.db.rollback()
     return jsonify(redact_costs(payload, g.current_user.role)), 200

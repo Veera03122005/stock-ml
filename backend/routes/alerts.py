@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from backend.auth.access import (
     error_response,
@@ -21,6 +22,14 @@ from backend.models import AlertDismissal, DailyEntry, ExternalCache, Item, Pred
 alerts_bp = Blueprint("alerts", __name__)
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def invalidate_operational_caches(db, restaurant_id: int) -> None:
+    """Clear cached alerts and prep plan entries for a restaurant."""
+    db.query(ExternalCache).filter(
+        (ExternalCache.key.like(f"alerts:{restaurant_id}:%"))
+        | (ExternalCache.key.like(f"prep:{restaurant_id}:%"))
+    ).delete(synchronize_session=False)
 
 
 def _today_in_tz(tz_name: str) -> date:
@@ -80,9 +89,38 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
 
     forecast_payload = predict_for_restaurant(db=db, restaurant=restaurant, target_date=target_date, persist=False)
     preds_by_item = {int(p["item_id"]): p for p in forecast_payload.get("predictions", [])}
+    fc_by_date_item: dict[date, dict[int, float | None]] = {
+        target_date: {
+            int(p["item_id"]): (float(p["predicted_consumption"]) if p.get("predicted_consumption") is not None else None)
+            for p in forecast_payload.get("predictions", [])
+        }
+    }
+
+    last_prior_deliv_map = {
+        item_id: max_dt
+        for item_id, max_dt in db.query(DailyEntry.item_id, func.max(DailyEntry.entry_date))
+        .filter(
+            DailyEntry.restaurant_id == rid,
+            DailyEntry.entry_date < target_date,
+            DailyEntry.delivered > 0,
+        )
+        .group_by(DailyEntry.item_id)
+        .all()
+    }
+
+    def _forecast_for_day(d: date, item_id: int, fallback_fc: float) -> float:
+        if d not in fc_by_date_item:
+            pl = predict_for_restaurant(db=db, restaurant=restaurant, target_date=d, persist=False)
+            fc_by_date_item[d] = {
+                int(p["item_id"]): (float(p["predicted_consumption"]) if p.get("predicted_consumption") is not None else None)
+                for p in pl.get("predictions", [])
+            }
+        val = fc_by_date_item[d].get(item_id)
+        return float(val) if val is not None else fallback_fc
 
     alerts: list[dict] = []
     missing_yesterday_names: list[str] = []
+    delivery_not_entered_items: list[str] = []
 
     for it in items:
         y_entry = by_item_date.get((it.id, yesterday))
@@ -94,6 +132,13 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
         prev_closing = 0.0 if it.shelf_life_days <= 1 else (float(y_entry.closing) if y_entry else 0.0)
         today_delivered = float(t_entry.delivered) if t_entry else 0.0
         usable_stock = round(max(0.0, prev_closing + today_delivered), 2)
+
+        gap = max(1, int(it.delivery_gap_days))
+        last_prior_deliv = last_prior_deliv_map.get(it.id)
+        delivery_due_today = True if gap <= 1 else (
+            last_prior_deliv is None or (target_date - last_prior_deliv).days >= gap
+        )
+        has_today_delivered = t_entry is not None and t_entry.delivered is not None
 
         # Rule 6: opening_mismatch (>5% difference between today's opening and yesterday's closing)
         if t_entry is not None and y_entry is not None and float(y_entry.closing) > 0:
@@ -114,12 +159,14 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                     }
                 )
 
-        # Forecast-based rules: stockout_risk & shortfall_after_delivery
+        # Forecast-based rules: stockout_risk / delivery_not_entered & shortfall_after_delivery
         pred = preds_by_item.get(it.id) or {}
         raw_fc = pred.get("predicted_consumption")
         if raw_fc is not None and float(raw_fc) > 0:
             fc_today = float(raw_fc)
-            if usable_stock < 0.60 * fc_today:
+            if delivery_due_today and not has_today_delivered:
+                delivery_not_entered_items.append(it.name)
+            elif usable_stock < 0.60 * fc_today:
                 shortfall = max(0.0, fc_today - usable_stock)
                 alerts.append(
                     {
@@ -135,26 +182,38 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                     }
                 )
 
-            if it.delivery_gap_days > 1:
-                gap_forecast = round(fc_today * int(it.delivery_gap_days), 2)
-                if usable_stock < gap_forecast:
-                    gap_shortfall = max(0.0, gap_forecast - usable_stock)
-                    alerts.append(
-                        {
-                            "key": f"shortfall_after_delivery:{it.id}",
-                            "type": "shortfall_after_delivery",
-                            "severity": "high",
-                            "item_id": it.id,
-                            "title": f"Delivery gap shortfall for {it.name}",
-                            "detail": (
-                                f"Next delivery is {it.delivery_gap_days} days away; current stock + delivery "
-                                f"({usable_stock} {it.unit}) is below {it.delivery_gap_days}-day forecast ({gap_forecast} {it.unit})."
-                            ),
-                            "action_hint": "Review order cover days",
-                            "target_route": "/orders",
-                            "cost_impact": round(gap_shortfall * float(it.cost_per_unit), 2),
-                        }
+            if gap > 1:
+                effective_last_deliv = (
+                    target_date if (t_entry is not None and float(t_entry.delivered) > 0) else last_prior_deliv
+                )
+                next_delivery_date = (
+                    effective_last_deliv + timedelta(days=gap) if effective_last_deliv else target_date
+                )
+                days_until_next = (next_delivery_date - target_date).days
+                # Evaluate only when next delivery is > 1 day away; if due today without entry, don't assume zero delivery
+                if days_until_next > 1:
+                    gap_forecast = round(
+                        sum(_forecast_for_day(target_date + timedelta(days=k), it.id, fc_today) for k in range(days_until_next)),
+                        2,
                     )
+                    if usable_stock < gap_forecast:
+                        gap_shortfall = max(0.0, gap_forecast - usable_stock)
+                        alerts.append(
+                            {
+                                "key": f"shortfall_after_delivery:{it.id}",
+                                "type": "shortfall_after_delivery",
+                                "severity": "high",
+                                "item_id": it.id,
+                                "title": f"Delivery gap shortfall for {it.name}",
+                                "detail": (
+                                    f"Next delivery is scheduled for {next_delivery_date.isoformat()} ({days_until_next} days away); "
+                                    f"current stock + delivery ({usable_stock} {it.unit}) is below forecast ({gap_forecast} {it.unit})."
+                                ),
+                                "action_hint": "Review order cover days",
+                                "target_route": "/orders",
+                                "cost_impact": round(gap_shortfall * float(it.cost_per_unit), 2),
+                            }
+                        )
 
         # Rule 3: waste_trend (last 7 days vs prior 7 days >= +30% ratio)
         recent_end = target_date if t_entry is not None else yesterday
@@ -196,6 +255,21 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                             "cost_impact": round(rec_waste * float(it.cost_per_unit), 2),
                         }
                     )
+
+    # Single low-severity notice when scheduled deliveries lack today's entry
+    if delivery_not_entered_items:
+        alerts.append(
+            {
+                "key": "delivery_not_entered",
+                "type": "delivery_not_entered",
+                "severity": "low",
+                "item_id": None,
+                "title": "Today's delivery not entered yet",
+                "detail": f"Awaiting today's entry/delivery confirmation for: {', '.join(delivery_not_entered_items)}.",
+                "action_hint": "Enter today's stock & deliveries",
+                "target_route": "/entry",
+            }
+        )
 
     # Rule 4: missing_entry for yesterday
     if missing_yesterday_names:
@@ -307,12 +381,11 @@ def get_or_compute_alerts(db, restaurant, target_date: date) -> list[dict]:
 
     computed = _evaluate_alerts(db, restaurant, target_date)
     payload_str = json.dumps({"fp": fp, "alerts": computed})
-    if cached:
-        cached.payload_json = payload_str
-        cached.fetched_at = datetime.now(timezone.utc)
-    else:
-        db.add(ExternalCache(key=cache_key, payload_json=payload_str, fetched_at=datetime.now(timezone.utc)))
-    db.commit()
+    try:
+        db.merge(ExternalCache(key=cache_key, payload_json=payload_str, fetched_at=datetime.now(timezone.utc)))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
     return computed
 
 

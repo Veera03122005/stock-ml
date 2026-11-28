@@ -185,3 +185,114 @@ def test_all_alert_rules_trigger_on_fixtures_and_quiet_on_clean(client, world, m
     # Manager still sees the alert dismissed by Owner (per-user dismissal!)
     after_mgr = client.get(f"/api/restaurants/{r1}/alerts?date={today.isoformat()}", headers=manager_h).get_json()["alerts"]
     assert any(a["key"] == target_key for a in after_mgr)
+
+
+def test_delivery_not_entered_next_delivery_date_and_cache_invalidation(client, world, monkeypatch):
+    owner_h = auth_header(world["tokens"]["owner_a"])
+
+    cr = client.post(
+        "/api/restaurants",
+        headers=owner_h,
+        json={
+            "name": "Delivery Schedule Kitchen",
+            "city": "Hyderabad",
+            "country_code": "IN",
+            "lat": 17.38,
+            "lon": 78.45,
+            "timezone": "Asia/Kolkata",
+        },
+    )
+    assert cr.status_code == 201
+    rid = cr.get_json()["restaurant"]["id"]
+
+    # Item 1: Perishable Chicken (gap=1 -> delivery due today)
+    ch_id = client.post(
+        f"/api/restaurants/{rid}/items",
+        headers=owner_h,
+        json={"name": "Chicken", "unit": "kg", "shelf_life_days": 1, "delivery_gap_days": 1, "cost_per_unit": 240.0},
+    ).get_json()["item"]["id"]
+    # Item 2: Staple Rice (gap=5 -> delivered 3 days ago -> next delivery is today+2 => 2 days [today, tomorrow])
+    ri_id = client.post(
+        f"/api/restaurants/{rid}/items",
+        headers=owner_h,
+        json={"name": "Rice", "unit": "kg", "shelf_life_days": 30, "delivery_gap_days": 5, "cost_per_unit": 70.0},
+    ).get_json()["item"]["id"]
+
+    today = _today_ist()
+    db = SessionLocal()
+    try:
+        for d_off in range(7, 0, -1):
+            d = today - timedelta(days=d_off)
+            # Rice delivered 3 days ago (today-3), yesterday closing = 22.0 (>= 2 days * 10 = 20, < 5 days * 10 = 50)
+            ri_deliv = 50.0 if d_off == 3 else 0.0
+            db.add(DailyEntry(
+                restaurant_id=rid, item_id=ch_id, entry_date=d,
+                opening=2.0, delivered=20.0, closing=2.0, wasted=0.0, consumption=20.0,
+                status="approved", entered_by=1, entered_by_role="owner",
+            ))
+            db.add(DailyEntry(
+                restaurant_id=rid, item_id=ri_id, entry_date=d,
+                opening=22.0, delivered=ri_deliv, closing=22.0, wasted=0.0, consumption=10.0,
+                status="approved", entered_by=1, entered_by_role="owner",
+            ))
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(
+        alerts_mod,
+        "predict_for_restaurant",
+        lambda db, restaurant, target_date, **kw: {
+            "predictions": [
+                {"item_id": ch_id, "item_name": "Chicken", "unit": "kg", "shelf_life_days": 1, "model": "ma7", "predicted_consumption": 20.0, "predicted_waste": 1.0},
+                {"item_id": ri_id, "item_name": "Rice", "unit": "kg", "shelf_life_days": 30, "model": "ma7", "predicted_consumption": 10.0, "predicted_waste": 0.0},
+            ]
+        },
+    )
+
+    # 1. Before today's entry: Chicken has NO stockout_risk; instead single low alert "Today's delivery not entered yet"
+    # Rice has 22 kg usable stock >= 2-day forecast up to next_delivery (20 kg) -> NO shortfall_after_delivery!
+    before_resp = client.get(f"/api/restaurants/{rid}/alerts", headers=owner_h)
+    assert before_resp.status_code == 200
+    before_alerts = before_resp.get_json()["alerts"]
+    assert not any(a["type"] == "stockout_risk" for a in before_alerts)
+    assert not any(a["type"] == "shortfall_after_delivery" for a in before_alerts)
+    dne = [a for a in before_alerts if a["type"] == "delivery_not_entered"]
+    assert len(dne) == 1
+    assert dne[0]["severity"] == "low"
+    assert dne[0]["title"] == "Today's delivery not entered yet"
+    assert "Chicken" in dne[0]["detail"]
+
+    # Also warm prep-plan cache so we verify entry save invalidates it too
+    assert client.get(f"/api/restaurants/{rid}/prep-plan", headers=owner_h).status_code == 200
+
+    # 2. Save today's entry with low Chicken delivery (5 kg < 60% of 20) -> invalidates cache & fires stockout_risk!
+    save_resp = client.post(
+        f"/api/restaurants/{rid}/entries",
+        headers=owner_h,
+        json={
+            "entry_date": today.isoformat(),
+            "entries": [{"item_id": ch_id, "opening": 0.0, "delivered": 5.0, "closing": 1.0, "wasted": 0.0}],
+        },
+    )
+    assert save_resp.status_code == 201
+
+    after_alerts = client.get(f"/api/restaurants/{rid}/alerts", headers=owner_h).get_json()["alerts"]
+    assert not any(a["type"] == "delivery_not_entered" for a in after_alerts)
+    assert any(a["type"] == "stockout_risk" and a["item_id"] == ch_id for a in after_alerts)
+
+    # 3. Verify shortfall_after_delivery DOES fire when usable stock < forecast until next scheduled delivery
+    db = SessionLocal()
+    try:
+        ri_yest = db.query(DailyEntry).filter(
+            DailyEntry.restaurant_id == rid,
+            DailyEntry.item_id == ri_id,
+            DailyEntry.entry_date == today - timedelta(days=1),
+        ).first()
+        ri_yest.closing = 15.0  # < 2-day forecast (20.0) up to next_delivery (today+2)
+        db.commit()
+    finally:
+        db.close()
+
+    after_short = client.get(f"/api/restaurants/{rid}/alerts", headers=owner_h).get_json()["alerts"]
+    assert any(a["type"] == "shortfall_after_delivery" and a["item_id"] == ri_id for a in after_short)

@@ -20,6 +20,7 @@ from backend.models import (
     Restaurant,
     RestaurantMember,
 )
+from backend.routes.alerts import invalidate_operational_caches
 
 entries_bp = Blueprint("entries", __name__)
 
@@ -293,6 +294,7 @@ def bulk_save_entries(rid: int):
             g.db.add(entry)
             saved_entries.append((entry, item))
 
+    invalidate_operational_caches(g.db, rid)
     g.db.commit()
     for entry, _ in saved_entries:
         g.db.refresh(entry)
@@ -424,6 +426,7 @@ def update_entry(eid: int):
             }
         )
 
+    invalidate_operational_caches(g.db, entry.restaurant_id)
     g.db.commit()
     g.db.refresh(entry)
     item = g.db.query(Item).filter(Item.id == entry.item_id).first()
@@ -474,5 +477,6 @@ def approve_entries(rid: int):
                 at=now,
             )
         )
+    invalidate_operational_caches(g.db, rid)
     g.db.commit()
     return jsonify({"approved_count": len(approved_ids), "entry_ids": approved_ids}), 200
