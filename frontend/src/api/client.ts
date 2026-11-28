@@ -136,6 +136,31 @@ function stripCosts<T>(obj: T, role: Role): T {
 let mockRole: Role = "owner";
 
 export const api = {
+  async testHealth(baseUrl?: string): Promise<{ ok: boolean; status?: string; db?: string; url: string; error?: string }> {
+    const target = (baseUrl ?? memBaseUrl).trim().replace(/\/+$/, "");
+    if (!target) {
+      return { ok: false, url: target, error: "Server URL is empty" };
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    try {
+      const resp = await fetch(`${target}/api/health`, { signal: ctrl.signal });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        return { ok: false, url: target, error: `HTTP ${resp.status}` };
+      }
+      return { ok: true, status: data?.status || "ok", db: data?.db || "ok", url: target };
+    } catch (err) {
+      return {
+        ok: false,
+        url: target,
+        error: err instanceof Error ? err.message : "Network error",
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
   async register(name: string, email: string, password: string): Promise<{ token: string; user: User; restaurants: Restaurant[] }> {
     if (memUseMocks) {
       mockRole = "owner";

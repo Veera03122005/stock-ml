@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronDown, ChevronUp, Server, ShieldCheck } from "lucide-react";
-import { ApiError } from "../api/client";
+import { CheckCircle2, Server, ShieldCheck, Wifi, XCircle } from "lucide-react";
+import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type { Role } from "../types";
 
@@ -14,9 +14,14 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [showServer, setShowServer] = useState(false);
   const [serverDraft, setServerDraft] = useState(apiBaseUrl);
   const [serverSaved, setServerSaved] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [connStatus, setConnStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    setServerDraft(apiBaseUrl);
+  }, [apiBaseUrl]);
 
   const routeAfterLogin = (role: Role) => {
     if (role === "owner") navigate("/overview");
@@ -24,11 +29,20 @@ export function LoginPage() {
     else navigate("/entry");
   };
 
+  const persistDraftIfChanged = async () => {
+    const trimmed = serverDraft.trim().replace(/\/+$/, "");
+    if (trimmed && trimmed !== apiBaseUrl) {
+      await updateApiBaseUrl(trimmed);
+    }
+    return trimmed || apiBaseUrl;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
+      await persistDraftIfChanged();
       const user = await login(email.trim(), password);
       routeAfterLogin(user.role);
     } catch (err) {
@@ -52,16 +66,42 @@ export function LoginPage() {
   };
 
   const handleSaveServer = async () => {
-    await updateApiBaseUrl(serverDraft.trim());
+    const target = serverDraft.trim().replace(/\/+$/, "");
+    if (!target) return;
+    await updateApiBaseUrl(target);
+    setServerDraft(target);
     setServerSaved(true);
+    setConnStatus(null);
     setTimeout(() => setServerSaved(false), 2000);
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    setConnStatus(null);
+    try {
+      const target = await persistDraftIfChanged();
+      const res = await api.testHealth(target);
+      if (res.ok) {
+        setConnStatus({
+          ok: true,
+          text: `OK (${res.url} · status: ${res.status}, db: ${res.db})`,
+        });
+      } else {
+        setConnStatus({
+          ok: false,
+          text: `Failed (${res.url}: ${res.error || "unreachable"})`,
+        });
+      }
+    } finally {
+      setTestingConn(false);
+    }
   };
 
   return (
     <div className="min-h-screen bg-slate-50 flex justify-center">
       <div className="w-full max-w-[430px] min-h-screen bg-white border-x border-slate-200 p-5 flex flex-col justify-between">
         <div>
-          <div className="mt-4 mb-6">
+          <div className="mt-4 mb-5">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold mb-3">
               <ShieldCheck className="w-3.5 h-3.5" />
               SmartStock AI
@@ -120,7 +160,7 @@ export function LoginPage() {
           </div>
 
           {/* Demo credential helper */}
-          <div className="mt-6 p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="mt-5 p-3 rounded-xl bg-slate-50 border border-slate-200">
             <div className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide mb-2">
               Quick Demo Role Fill
             </div>
@@ -138,58 +178,80 @@ export function LoginPage() {
             </div>
           </div>
 
-          {/* API Base URL / LAN IP Settings for Web & Capacitor APK */}
-          <div className="mt-4 border border-slate-200 rounded-xl overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowServer(!showServer)}
-              className="w-full flex items-center justify-between px-3.5 py-2.5 bg-slate-50 text-xs font-semibold text-slate-700"
-            >
-              <span className="flex items-center gap-2">
-                <Server className="w-3.5 h-3.5 text-slate-500" />
-                Server &amp; Mode Settings
+          {/* Always-visible API Base URL & Test Connection for Web & Capacitor APK */}
+          <div className="mt-4 border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-slate-50/70">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                <Server className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                Server Address
               </span>
-              {showServer ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </button>
-            {showServer && (
-              <div className="p-3.5 space-y-3 bg-white border-t border-slate-200">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    API Base URL (LAN IP or Cloud URL)
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="url"
-                      value={serverDraft}
-                      onChange={(e) => setServerDraft(e.target.value)}
-                      placeholder="http://192.168.1.100:5000"
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleSaveServer}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
-                    >
-                      Save
-                    </button>
-                  </div>
-                  {serverSaved && (
-                    <div className="text-[11px] text-emerald-700 mt-1">Saved to device preferences.</div>
-                  )}
-                </div>
+              <span className="text-[11px] text-slate-500 truncate max-w-[210px]" title={apiBaseUrl}>
+                {apiBaseUrl}
+              </span>
+            </div>
 
-                {import.meta.env.VITE_ENABLE_MOCKS === "true" && (
-                  <label className="flex items-center justify-between text-xs text-slate-700 pt-1">
-                    <span>Use frozen-contract mock JSON</span>
-                    <input
-                      type="checkbox"
-                      checked={mockMode}
-                      onChange={(e) => void toggleMockMode(e.target.checked)}
-                      className="h-4 w-4 accent-emerald-600"
-                    />
-                  </label>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={serverDraft}
+                onChange={(e) => {
+                  setServerDraft(e.target.value);
+                  setConnStatus(null);
+                }}
+                placeholder="http://192.168.1.100:5000"
+                className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={handleSaveServer}
+                className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold shrink-0"
+              >
+                Save
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleTestConnection}
+                disabled={testingConn}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+                {testingConn ? "Testing..." : "Test connection"}
+              </button>
+              {serverSaved && (
+                <span className="text-[11px] font-medium text-emerald-700">Saved to device</span>
+              )}
+            </div>
+
+            {connStatus && (
+              <div
+                className={`text-xs rounded-lg px-2.5 py-2 flex items-center gap-1.5 border ${
+                  connStatus.ok
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                    : "bg-rose-50 text-rose-800 border-rose-200"
+                }`}
+              >
+                {connStatus.ok ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <XCircle className="w-3.5 h-3.5 shrink-0" />
                 )}
+                <span className="break-all">{connStatus.text}</span>
               </div>
+            )}
+
+            {import.meta.env.VITE_ENABLE_MOCKS === "true" && (
+              <label className="flex items-center justify-between text-xs text-slate-700 pt-1">
+                <span>Use frozen-contract mock JSON</span>
+                <input
+                  type="checkbox"
+                  checked={mockMode}
+                  onChange={(e) => void toggleMockMode(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-600"
+                />
+              </label>
             )}
           </div>
         </div>

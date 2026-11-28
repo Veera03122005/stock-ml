@@ -212,3 +212,35 @@ def test_init_db_enables_rls_on_postgres_only(tmp_path):
         assert not any("ROW LEVEL SECURITY" in s.upper() for s in sqlite_sql)
     finally:
         sqlite_eng.dispose()
+
+
+def test_holiday_classification_word_boundaries_and_diwali_priority(app, monkeypatch):
+    from backend.external.holidays import classify_holiday_type, get_holidays_for_year
+    from backend.db import SessionLocal
+
+    # "local holiday" must not falsely match "holi"
+    assert classify_holiday_type("West Garo Hills local holiday") == ("general", False)
+    assert classify_holiday_type("Holi") == ("non_veg_peak", False)
+    assert classify_holiday_type("Diwali/Deepavali") == ("non_veg_peak", False)
+
+    fake_resp = {
+        "response": {
+            "holidays": [
+                {"name": "Naraka Chaturdasi", "date": {"iso": "2026-11-08"}, "primary_type": "Restricted Holiday"},
+                {"name": "Diwali/Deepavali", "date": {"iso": "2026-11-08"}, "primary_type": "Gazetted Holiday"},
+                {"name": "Naraka Chaturdashi", "date": {"iso": "2026-11-08"}, "primary_type": "State Holiday"},
+            ]
+        }
+    }
+    monkeypatch.setenv("CALENDARIFIC_API_KEY", "fake-cal-key")
+    db = SessionLocal()
+    try:
+        with patch("backend.external.holidays.requests.get") as mock_get:
+            mock_get.return_value.raise_for_status = lambda: None
+            mock_get.return_value.json = lambda: fake_resp
+            hol = get_holidays_for_year("IN", 2026, db=db)
+        assert hol["2026-11-08"]["name"] == "Diwali/Deepavali"
+        assert hol["2026-11-08"]["type"] == "non_veg_peak"
+        assert hol["2026-11-08"]["source"] == "calendarific"
+    finally:
+        db.close()

@@ -3,6 +3,7 @@
 from datetime import date, datetime, timezone
 import json
 import os
+import re
 import holidays as pyholidays
 import requests
 import yaml
@@ -50,16 +51,29 @@ _DIP_KEYWORDS = (
 
 _BAKRID_KEYWORDS = ("bakrid", "eid al-adha", "eid-ul-zuha", "id-ul-zuha")
 
+_TYPE_RANK = {"non_veg_peak": 3, "non_veg_dip": 2, "general": 1, "none": 0}
+
+
+def _holiday_priority(entry: dict, primary_type: str = "") -> tuple[int, int]:
+    type_rank = _TYPE_RANK.get(entry.get("type", "general"), 1)
+    pt = (primary_type or "").lower()
+    is_major = 1 if ("gazetted" in pt or "national" in pt) else 0
+    return (type_rank, is_major)
+
+
+def _has_keyword(low: str, keywords: tuple[str, ...]) -> bool:
+    return any(re.search(rf"\b{re.escape(k)}\b", low) for k in keywords)
+
 
 def classify_holiday_type(name: str) -> tuple[str, bool]:
     """Classify holiday name into (non_veg_peak | non_veg_dip | general, is_bakrid)."""
     low = (name or "").strip().lower()
     if not low:
         return "none", False
-    is_bakrid = any(k in low for k in _BAKRID_KEYWORDS)
-    if any(k in low for k in _PEAK_KEYWORDS):
+    is_bakrid = _has_keyword(low, _BAKRID_KEYWORDS)
+    if _has_keyword(low, _PEAK_KEYWORDS):
         return "non_veg_peak", is_bakrid
-    if any(k in low for k in _DIP_KEYWORDS):
+    if _has_keyword(low, _DIP_KEYWORDS):
         return "non_veg_dip", False
     return "general", False
 
@@ -122,19 +136,24 @@ def get_holidays_for_year(
                 )
                 resp.raise_for_status()
                 items = (resp.json().get("response") or {}).get("holidays") or []
+                best_rank: dict[str, tuple[int, int]] = {}
                 for item in items:
                     iso_dt = ((item.get("date") or {}).get("iso") or "")[:10]
                     if len(iso_dt) != 10:
                         continue
                     name = str(item.get("name") or "")
                     h_type, is_bakrid = classify_holiday_type(name)
-                    result[iso_dt] = {
+                    candidate = {
                         "name": name,
                         "type": h_type,
                         "is_bakrid": is_bakrid,
                         "verified": True,
                         "source": "calendarific",
                     }
+                    rank = _holiday_priority(candidate, str(item.get("primary_type") or ""))
+                    if iso_dt not in result or rank > best_rank[iso_dt]:
+                        result[iso_dt] = candidate
+                        best_rank[iso_dt] = rank
             except Exception:
                 result = {}
 
