@@ -23,6 +23,7 @@ from backend.seed.demo import (
     _holiday_factor,
     _round_unit,
     _weather_factor,
+    ensure_demo_suppliers,
 )
 
 
@@ -99,6 +100,8 @@ def topup_demo_entries(db=None, *, reference_today: date | None = None) -> dict:
         )
         if not items:
             return {"restaurant_id": rest.id, "inserted": 0, "dates_filled": []}
+
+        ensure_demo_suppliers(session, rest.id)
 
         # Determine date bounds from existing entries strictly < today_tz
         existing_dates_rows = (

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { CheckCircle2, Copy, MessageCircle, Send, ShoppingCart, Sparkles, Truck } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { formatQty } from "../lib/format";
 import type {
   InsightsResponse,
   OrderMessageGroup,
@@ -49,7 +50,7 @@ export function OrdersPage() {
   const formatMessage = (g: OrderMessageGroup) => {
     const restName = selectedRestaurant?.name || "Restaurant";
     const greeting = g.supplier_name !== "No supplier set" ? `Hi ${g.supplier_name}` : "Hello";
-    const bullets = g.lines.map((ln) => `• ${ln.item_name} – ${ln.order_qty} ${ln.unit}`).join("\n");
+    const bullets = g.lines.map((ln) => `• ${ln.item_name} – ${formatQty(ln.order_qty, ln.unit)} ${ln.unit}`).join("\n");
     return `${greeting}, order from ${restName} for ${forDate}:\n${bullets}\nPlease confirm. – ${user?.name || "Manager"}`;
   };
 
@@ -253,7 +254,7 @@ export function OrdersPage() {
                   <span className="font-semibold text-sm text-slate-900">{o.item_name}</span>
                 </div>
                 <span className="text-base font-bold text-emerald-700">
-                  {o.order_qty} {o.unit}
+                  {formatQty(o.order_qty, o.unit)} {o.unit}
                 </span>
               </div>
               <div className="text-xs text-slate-600">{o.reason}</div>

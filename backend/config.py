@@ -40,6 +40,7 @@ class Config:
     DEMO_STAFF1_EMAIL: str = os.getenv("DEMO_STAFF1_EMAIL", "demo.staff1@smartstock.app")
     DEMO_STAFF2_EMAIL: str = os.getenv("DEMO_STAFF2_EMAIL", "demo.staff2@smartstock.app")
     DEMO_STAFF_PASSWORD: str = os.getenv("DEMO_STAFF_PASSWORD", "DemoStaff123!")
+    DEMO_SUPPLIER_PHONE: str = os.getenv("DEMO_SUPPLIER_PHONE", "919000000000")
 
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")

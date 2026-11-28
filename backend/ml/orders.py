@@ -8,7 +8,8 @@ from statistics import median
 
 from backend.config import Config
 from backend.ml.forecast import predict_for_restaurant
-from backend.models import DailyEntry, Item, OrderSuggestion, Restaurant
+from backend.ml.units import format_qty, round_display_qty
+from backend.models import DailyEntry, Insight, Item, OrderSuggestion, Restaurant
 from backend.seed.demo import DEMO_ITEMS
 
 
@@ -64,13 +65,14 @@ def resolve_order_z(item_name: str, shelf_life_days: int, policy: dict | None = 
     return float(bucket_map[b_key]), "shelf_bucket"
 
 
-def round_up_unit(value: float, unit: str) -> float:
+def round_up_unit(value: float, unit: str) -> float | int:
     """Round up to unit step: 0.5 for kg, 1 for L or pcs."""
     if value <= 0.0:
-        return 0.0
+        return 0
     step = 0.5 if unit == "kg" else 1.0
     units = math.ceil(round(value / step, 9))
-    return round(units * step, 2)
+    res = round(units * step, 2)
+    return int(round(res)) if abs(res - round(res)) < 1e-9 else round(res, 1)
 
 
 def calculate_order_line(
@@ -100,11 +102,11 @@ def calculate_order_line(
             "item_id": item_id,
             "item_name": item_name,
             "unit": unit,
-            "order_qty": 0.0,
+            "order_qty": 0,
             "cover_days": cover_days,
-            "need": 0.0,
-            "safety": 0.0,
-            "usable_stock": 0.0,
+            "need": 0,
+            "safety": 0,
+            "usable_stock": 0,
             "reason": " · ".join(reasons),
             "reasons": reasons,
             "cost_per_unit": round(float(cost_per_unit), 2),
@@ -129,13 +131,13 @@ def calculate_order_line(
 
     raw_order = max(0.0, need + safety - usable_stock)
     order_qty = round_up_unit(raw_order, unit)
-    order_value = round(order_qty * float(cost_per_unit), 2)
+    order_value = round(float(order_qty) * float(cost_per_unit), 2)
 
     reasons = [f"Covers {cover_days} day{'s' if cover_days != 1 else ''}"]
     if context_tags:
         reasons.extend(context_tags)
-    reasons.append(f"{safety} {unit} buffer")
-    reasons.append(f"{usable_stock} usable leftover")
+    reasons.append(f"{format_qty(safety, unit)} {unit} buffer")
+    reasons.append(f"{format_qty(usable_stock, unit)} usable leftover")
 
     return {
         "item_id": item_id,
@@ -211,6 +213,7 @@ def generate_orders_for_restaurant(
 
     orders: list[dict] = []
     total_order_value = 0.0
+    orders_changed = False
 
     for p in day0_preds["predictions"]:
         iid = p["item_id"]
@@ -262,10 +265,13 @@ def generate_orders_for_restaurant(
             .first()
         )
         if existing:
+            if float(existing.order_qty) != float(line["order_qty"]):
+                orders_changed = True
             existing.order_qty = line["order_qty"]
             existing.cover_days = line["cover_days"]
             existing.reason_json = json.dumps(line["reasons"])
         else:
+            orders_changed = True
             db.add(
                 OrderSuggestion(
                     restaurant_id=restaurant.id,
@@ -278,6 +284,11 @@ def generate_orders_for_restaurant(
             )
         orders.append(line)
 
+    if orders_changed:
+        db.query(Insight).filter(
+            Insight.restaurant_id == restaurant.id,
+            Insight.for_date == for_date,
+        ).delete(synchronize_session=False)
     db.commit()
     return {
         "restaurant_id": restaurant.id,

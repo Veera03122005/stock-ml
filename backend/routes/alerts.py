@@ -17,7 +17,8 @@ from backend.auth.access import (
     require_role,
 )
 from backend.ml.forecast import predict_for_restaurant
-from backend.models import AlertDismissal, DailyEntry, ExternalCache, Item, Prediction
+from backend.ml.units import format_qty
+from backend.models import AlertDismissal, DailyEntry, ExternalCache, Insight, Item, Prediction
 
 alerts_bp = Blueprint("alerts", __name__)
 
@@ -25,11 +26,14 @@ SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
 def invalidate_operational_caches(db, restaurant_id: int) -> None:
-    """Clear cached alerts and prep plan entries for a restaurant."""
+    """Clear cached alerts, prep plan, and insights for a restaurant."""
     db.query(ExternalCache).filter(
         (ExternalCache.key.like(f"alerts:{restaurant_id}:%"))
         | (ExternalCache.key.like(f"prep:{restaurant_id}:%"))
     ).delete(synchronize_session=False)
+    db.query(Insight).filter(Insight.restaurant_id == restaurant_id).delete(
+        synchronize_session=False
+    )
 
 
 def _today_in_tz(tz_name: str) -> date:

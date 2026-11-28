@@ -1,0 +1,129 @@
+"""Clean one-command reset + top-up + cache pre-warm for the demo database."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from backend.app import create_app
+from backend.config import Config
+from backend.db import SessionLocal
+from backend.models import (
+    AlertDismissal,
+    DailyEntry,
+    ExternalCache,
+    ImportJob,
+    Insight,
+    Item,
+    OrderSuggestion,
+    Prediction,
+    PurchaseOrder,
+    Restaurant,
+    Supplier,
+    User,
+)
+from backend.seed.demo import seed_demo
+from backend.seed.topup import topup_demo_entries
+
+
+def reset_demo_db() -> dict:
+    """Restore Demo Non-Veg Kitchen cleanly up to yesterday and pre-warm operational caches."""
+    seed_summary = seed_demo(skip_if_exists=False)
+    rid = int(seed_summary["demo_restaurant_id"])
+
+    topup_summary = topup_demo_entries()
+
+    db = SessionLocal()
+    try:
+        db.query(PurchaseOrder).filter(PurchaseOrder.restaurant_id == rid).delete(synchronize_session=False)
+        db.query(ImportJob).filter(ImportJob.restaurant_id == rid).delete(synchronize_session=False)
+        db.query(AlertDismissal).filter(AlertDismissal.restaurant_id == rid).delete(synchronize_session=False)
+        db.query(Insight).filter(Insight.restaurant_id == rid).delete(synchronize_session=False)
+        db.query(Prediction).filter(Prediction.restaurant_id == rid).delete(synchronize_session=False)
+        db.query(OrderSuggestion).filter(OrderSuggestion.restaurant_id == rid).delete(synchronize_session=False)
+        db.query(ExternalCache).filter(
+            (ExternalCache.key.like(f"alerts:{rid}:%")) | (ExternalCache.key.like(f"prep:{rid}:%"))
+        ).delete(synchronize_session=False)
+        db.commit()
+
+        rest = db.query(Restaurant).filter(Restaurant.id == rid).first()
+        today_tz = datetime.now(ZoneInfo(rest.timezone)).date()
+        tomorrow_tz = today_tz + timedelta(days=1)
+
+        pending_approvals = (
+            db.query(DailyEntry)
+            .filter(DailyEntry.restaurant_id == rid, DailyEntry.status == "submitted")
+            .count()
+        )
+        today_entries = (
+            db.query(DailyEntry)
+            .filter(DailyEntry.restaurant_id == rid, DailyEntry.entry_date == today_tz)
+            .count()
+        )
+        suppliers = (
+            db.query(Supplier)
+            .filter(Supplier.restaurant_id == rid, Supplier.is_active.is_(True))
+            .order_by(Supplier.id.asc())
+            .all()
+        )
+        items = db.query(Item).filter(Item.restaurant_id == rid).order_by(Item.id.asc()).all()
+        supplier_items = {
+            s.name: [it.name for it in items if it.supplier_id == s.id]
+            for s in suppliers
+        }
+    finally:
+        db.close()
+
+    # Pre-warm: prep-plan & alerts for TODAY; predictions, orders, insights for TOMORROW
+    app = create_app({"TESTING": True})
+    tc = app.test_client()
+    login = tc.post(
+        "/api/auth/login",
+        json={"email": Config.DEMO_OWNER_EMAIL, "password": Config.DEMO_OWNER_PASSWORD},
+    )
+    if login.status_code != 200:
+        raise RuntimeError(f"Demo owner login failed during reset: {login.get_json()}")
+    hdrs = {"Authorization": f"Bearer {login.get_json()['token']}"}
+
+    prep_r = tc.get(f"/api/restaurants/{rid}/prep-plan?date={today_tz.isoformat()}", headers=hdrs)
+    alerts_r = tc.get(f"/api/restaurants/{rid}/alerts?date={today_tz.isoformat()}", headers=hdrs)
+    preds_r = tc.get(f"/api/restaurants/{rid}/predictions?date={tomorrow_tz.isoformat()}", headers=hdrs)
+    orders_r = tc.get(f"/api/restaurants/{rid}/orders?date={tomorrow_tz.isoformat()}", headers=hdrs)
+    insights_r = tc.get(f"/api/restaurants/{rid}/insights?date={tomorrow_tz.isoformat()}", headers=hdrs)
+
+    for label, resp in (
+        ("prep-plan", prep_r),
+        ("alerts", alerts_r),
+        ("predictions", preds_r),
+        ("orders", orders_r),
+        ("insights", insights_r),
+    ):
+        if resp.status_code != 200:
+            raise RuntimeError(f"Pre-warm failed on {label}: {resp.status_code} {resp.get_json()}")
+
+    alerts_body = alerts_r.get_json()
+    return {
+        "restaurant_id": rid,
+        "today": today_tz.isoformat(),
+        "tomorrow": tomorrow_tz.isoformat(),
+        "topup_inserted": topup_summary.get("inserted", 0),
+        "pending_approvals": pending_approvals,
+        "today_entries": today_entries,
+        "suppliers": supplier_items,
+        "insights_source": insights_r.get_json().get("source"),
+        "alerts_count": alerts_body["count"],
+        "alerts": alerts_body["alerts"],
+    }
+
+
+if __name__ == "__main__":
+    summary = reset_demo_db()
+    print(f"Demo reset complete (rid={summary['restaurant_id']}, today={summary['today']}, tomorrow={summary['tomorrow']})")
+    print(f"Pending approvals: {summary['pending_approvals']} (today entries: {summary['today_entries']})")
+    print(f"Insights source: {summary['insights_source']}")
+    print("Suppliers:")
+    for s_name, s_items in summary["suppliers"].items():
+        print(f"  - {s_name}: {', '.join(s_items)}")
+    print(f"Today's alerts ({summary['alerts_count']}):")
+    for al in summary["alerts"]:
+        print(f"  - [{al['severity'].upper()}] [{al['type']}] {al['title']} :: {al['detail']}")

@@ -16,6 +16,7 @@ from backend.auth.access import (
     require_role,
 )
 from backend.ml.orders import generate_orders_for_restaurant
+from backend.ml.units import format_qty, round_display_qty
 from backend.models import AuditLog, Item, PurchaseOrder, Supplier, User
 from backend.routes.alerts import invalidate_operational_caches
 
@@ -41,13 +42,13 @@ def _serialize_supplier(sup: Supplier) -> dict:
     }
 
 
-def _format_qty(qty: float) -> str:
-    return f"{round(float(qty), 2):g}"
+def _format_qty(qty: float, unit: str = "kg") -> str:
+    return format_qty(qty, unit, step_half_kg=True)
 
 
 def _build_supplier_message(supplier_name: str, restaurant_name: str, for_date: date, lines: list[dict], sender_name: str) -> str:
     bullet_lines = "\n".join(
-        f"• {ln['item_name']} – {_format_qty(ln['order_qty'])} {ln['unit']}"
+        f"• {ln['item_name']} – {_format_qty(ln['order_qty'], ln['unit'])} {ln['unit']}"
         for ln in lines
     )
     greeting = f"Hi {supplier_name}" if supplier_name != "No supplier set" else "Hello"
@@ -205,7 +206,7 @@ def get_order_messages(rid: int):
                 "item_id": int(line["item_id"]),
                 "item_name": line["item_name"],
                 "unit": line["unit"],
-                "order_qty": round(qty, 2),
+                "order_qty": round_display_qty(qty, line["unit"], step_half_kg=True),
             }
         )
 

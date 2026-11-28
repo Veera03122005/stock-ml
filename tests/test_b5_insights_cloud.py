@@ -244,3 +244,93 @@ def test_holiday_classification_word_boundaries_and_diwali_priority(app, monkeyp
         assert hol["2026-11-08"]["source"] == "calendarific"
     finally:
         db.close()
+
+
+def test_advice_payload_matches_orders_display_rounding_and_invalidation(client, world, monkeypatch):
+    from datetime import date, timedelta
+    from backend.db import SessionLocal
+    from backend.models import DailyEntry, Item
+
+    r1 = world["restaurants"]["r1"]
+    owner_h = auth_header(world["tokens"]["owner_a"])
+    today = date.fromisoformat(world["today"])
+    tomorrow = (today + timedelta(days=1)).isoformat()
+
+    # Add a pcs item (Eggs) and L item (Oil) + seed 8 approved days across Chicken/Rice/Eggs/Oil
+    eggs_id = client.post(
+        f"/api/restaurants/{r1}/items",
+        headers=owner_h,
+        json={"name": "Eggs", "unit": "pcs", "shelf_life_days": 7, "delivery_gap_days": 3, "cost_per_unit": 7.0},
+    ).get_json()["item"]["id"]
+    oil_id = client.post(
+        f"/api/restaurants/{r1}/items",
+        headers=owner_h,
+        json={"name": "Cooking oil", "unit": "L", "shelf_life_days": 90, "delivery_gap_days": 7, "cost_per_unit": 145.0},
+    ).get_json()["item"]["id"]
+
+    db = SessionLocal()
+    try:
+        items = db.query(Item).filter(Item.restaurant_id == r1).all()
+        for off in range(2, 10):
+            d = today - timedelta(days=off)
+            for it in items:
+                val = 140.0 if it.unit == "pcs" else (9.25 if it.unit == "L" else 35.3)
+                db.add(DailyEntry(
+                    restaurant_id=r1, item_id=it.id, entry_date=d,
+                    opening=4.0, delivered=val + 4.0, closing=4.0, wasted=1.0, consumption=val,
+                    status="approved", entered_by=world["users"]["staff1"], entered_by_role="staff",
+                    approved_by=world["users"]["mgr1"],
+                ))
+        db.commit()
+    finally:
+        db.close()
+
+    orders_resp = client.get(f"/api/restaurants/{r1}/orders?date={tomorrow}", headers=owner_h)
+    preds_resp = client.get(f"/api/restaurants/{r1}/predictions?date={tomorrow}", headers=owner_h)
+    assert orders_resp.status_code == 200
+    assert preds_resp.status_code == 200
+    orders_map = {o["item_name"]: o for o in orders_resp.get_json()["orders"]}
+    preds_map = {p["item_name"]: p for p in preds_resp.get_json()["predictions"]}
+
+    # Check display rounding: pcs whole integer, L max 1dp, no trailing ".0" in text strings
+    assert isinstance(preds_map["Eggs"]["predicted_consumption"], int)
+    assert ".0 " not in (preds_map["Eggs"]["prep_less_text"] or "")
+    assert ".0 " not in (orders_map["Eggs"]["reason"] or "")
+
+    captured = {}
+
+    def _capture_advice(context, api_key=None):
+        captured["ctx"] = context
+        return {
+            "source": "template",
+            "text": "- Test bullet",
+            "bullets": ["Test bullet"],
+            "label": ADVICE_LABEL,
+        }
+
+    with patch("backend.routes.insights.generate_advice", side_effect=_capture_advice) as mock_adv:
+        ins1 = client.get(f"/api/restaurants/{r1}/insights?date={tomorrow}", headers=owner_h)
+        assert ins1.status_code == 200
+        assert mock_adv.call_count == 1
+
+    # Every order quantity in Gemini payload MUST equal the exact value on the Order List screen
+    for line in captured["ctx"]["orders_to_place"]:
+        assert line["order_qty"] == orders_map[line["item_name"]]["order_qty"]
+    for p_line in captured["ctx"]["predictions"]:
+        assert p_line["predicted_consumption"] == preds_map[p_line["item_name"]]["predicted_consumption"]
+        assert p_line["prep_less_qty"] == preds_map[p_line["item_name"]]["prep_less_qty"]
+
+    # Saving an entry invalidates cached insight so insights recompute on next call
+    save_r = client.post(
+        f"/api/restaurants/{r1}/entries",
+        headers=owner_h,
+        json={
+            "entry_date": today.isoformat(),
+            "entries": [{"item_id": eggs_id, "opening": 4, "delivered": 100, "closing": 4, "wasted": 0}],
+        },
+    )
+    assert save_r.status_code == 201
+    with patch("backend.routes.insights.generate_advice", side_effect=_capture_advice) as mock_adv2:
+        ins2 = client.get(f"/api/restaurants/{r1}/insights?date={tomorrow}", headers=owner_h)
+        assert ins2.status_code == 200
+        assert mock_adv2.call_count == 1

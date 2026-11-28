@@ -12,15 +12,20 @@ from backend.external.geocode import geocode_city
 from backend.external.holidays import get_holiday_context, get_holidays_for_year
 from backend.external.weather import get_archive_weather
 from backend.models import (
+    AlertDismissal,
     AuditLog,
     DailyEntry,
     EntryCorrection,
+    ExternalCache,
+    ImportJob,
     Insight,
     Item,
     OrderSuggestion,
     Prediction,
+    PurchaseOrder,
     Restaurant,
     RestaurantMember,
+    Supplier,
     User,
 )
 
@@ -105,6 +110,47 @@ def _weather_factor(w: dict) -> float:
     return factor
 
 
+DEMO_SUPPLIER_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("Deccan Fresh Meats & Seafood", ("Chicken", "Mutton", "Fish"), "Daily 6 AM fresh meat & seafood delivery"),
+    ("Annapurna Eggs & Staples", ("Eggs", "Rice", "Cooking oil"), "Scheduled pantry & egg wholesaler"),
+    ("Rythu Fresh Vegetables", ("Onion", "Tomato"), "Farm-fresh produce vendor"),
+)
+
+
+def ensure_demo_suppliers(db, restaurant_id: int) -> list[Supplier]:
+    """Idempotently create the 3 demo suppliers and link demo items to them."""
+    phone = (Config.DEMO_SUPPLIER_PHONE or "919000000000").strip()
+    existing_sups = {
+        s.name.strip().lower(): s
+        for s in db.query(Supplier).filter(Supplier.restaurant_id == restaurant_id).all()
+    }
+    items_by_name = {
+        it.name.strip().lower(): it
+        for it in db.query(Item).filter(Item.restaurant_id == restaurant_id).all()
+    }
+    created_or_kept: list[Supplier] = []
+    for sup_name, item_names, notes in DEMO_SUPPLIER_GROUPS:
+        sup = existing_sups.get(sup_name.lower())
+        if not sup:
+            sup = Supplier(
+                restaurant_id=restaurant_id,
+                name=sup_name,
+                phone=phone,
+                whatsapp_phone=phone,
+                notes=notes,
+                is_active=True,
+            )
+            db.add(sup)
+            db.flush()
+            existing_sups[sup_name.lower()] = sup
+        created_or_kept.append(sup)
+        for iname in item_names:
+            it = items_by_name.get(iname.lower())
+            if it and it.supplier_id is None:
+                it.supplier_id = sup.id
+    return created_or_kept
+
+
 def _purge_restaurant(db, restaurant_id: int) -> None:
     entry_ids = [
         r[0]
@@ -126,10 +172,26 @@ def _purge_restaurant(db, restaurant_id: int) -> None:
     db.query(Insight).filter(Insight.restaurant_id == restaurant_id).delete(
         synchronize_session=False
     )
+    db.query(PurchaseOrder).filter(PurchaseOrder.restaurant_id == restaurant_id).delete(
+        synchronize_session=False
+    )
+    db.query(ImportJob).filter(ImportJob.restaurant_id == restaurant_id).delete(
+        synchronize_session=False
+    )
+    db.query(AlertDismissal).filter(AlertDismissal.restaurant_id == restaurant_id).delete(
+        synchronize_session=False
+    )
+    db.query(ExternalCache).filter(
+        (ExternalCache.key.like(f"alerts:{restaurant_id}:%"))
+        | (ExternalCache.key.like(f"prep:{restaurant_id}:%"))
+    ).delete(synchronize_session=False)
     db.query(AuditLog).filter(AuditLog.restaurant_id == restaurant_id).delete(
         synchronize_session=False
     )
     db.query(Item).filter(Item.restaurant_id == restaurant_id).delete(
+        synchronize_session=False
+    )
+    db.query(Supplier).filter(Supplier.restaurant_id == restaurant_id).delete(
         synchronize_session=False
     )
     member_ids = [
@@ -272,6 +334,7 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
             db.add(it)
             item_rows.append((it, spec))
         db.flush()
+        ensure_demo_suppliers(db, demo_rest.id)
 
         rng = np.random.default_rng(Config.SEED)
         total_slots = 0

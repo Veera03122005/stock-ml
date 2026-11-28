@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, Calendar, CloudRain, Printer, Sun, Utensils } from "lucide-react";
 import { api, ApiError } from "../api/client";
+import { formatQty } from "../lib/format";
 import type { PrepPlanResponse } from "../types";
 
 export function TodayPrepCard({ rid }: { rid: number | null }) {
@@ -72,7 +73,8 @@ export function TodayPrepCard({ rid }: { rid: number | null }) {
           ) : (
             <div className="space-y-2">
               {plan.items.map((it) => {
-                const hasShortfall = it.shortfall !== null && it.shortfall > 0;
+                const deliveryPending = Boolean(it.delivery_not_entered);
+                const hasShortfall = !deliveryPending && it.shortfall !== null && it.shortfall > 0;
                 return (
                   <div
                     key={it.item_id}
@@ -95,27 +97,36 @@ export function TodayPrepCard({ rid }: { rid: number | null }) {
                           <div className="rounded-lg bg-white border border-slate-200 px-1.5 py-1">
                             <div className="text-[10px] text-slate-500">Prep qty</div>
                             <div className="text-xs font-bold text-slate-900">
-                              {it.prep_qty} {it.unit}
+                              {formatQty(it.prep_qty, it.unit)} {it.unit}
                             </div>
                           </div>
                           <div className="rounded-lg bg-white border border-slate-200 px-1.5 py-1">
                             <div className="text-[10px] text-slate-500">Usable stock</div>
                             <div className="text-xs font-bold text-slate-700">
-                              {it.usable_stock} {it.unit}
+                              {formatQty(it.usable_stock, it.unit)} {it.unit}
                             </div>
                           </div>
-                          <div
-                            className={`rounded-lg border px-1.5 py-1 ${
-                              hasShortfall
-                                ? "bg-rose-100/70 border-rose-300 text-rose-800"
-                                : "bg-emerald-50 border-emerald-200 text-emerald-800"
-                            }`}
-                          >
-                            <div className="text-[10px]">Shortfall</div>
-                            <div className="text-xs font-bold">
-                              {it.shortfall} {it.unit}
+                          {deliveryPending ? (
+                            <div className="rounded-lg border border-slate-200 bg-slate-100 text-slate-700 px-1.5 py-1 flex flex-col justify-center">
+                              <div className="text-[10px] text-slate-500">Status</div>
+                              <div className="text-[10px] font-semibold leading-tight">
+                                {it.shortfall_message || "Delivery not entered yet"}
+                              </div>
                             </div>
-                          </div>
+                          ) : (
+                            <div
+                              className={`rounded-lg border px-1.5 py-1 ${
+                                hasShortfall
+                                  ? "bg-rose-100/70 border-rose-300 text-rose-800"
+                                  : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                              }`}
+                            >
+                              <div className="text-[10px]">Shortfall</div>
+                              <div className="text-xs font-bold">
+                                {formatQty(it.shortfall, it.unit)} {it.unit}
+                              </div>
+                            </div>
+                          )}
                         </div>
 
                         <div className="text-[11px] text-slate-600">{it.reason}</div>

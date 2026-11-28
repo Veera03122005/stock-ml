@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from backend.config import Config
+from backend.ml.units import format_qty, round_display_qty
 
 SYSTEM_PROMPT = (
     "You advise a restaurant manager. Use only numbers from the JSON; include item names and units. "
@@ -45,7 +46,7 @@ def build_advice_payload(
         {
             "item_name": o["item_name"],
             "unit": o["unit"],
-            "order_qty": o["order_qty"],
+            "order_qty": round_display_qty(o["order_qty"], o["unit"], step_half_kg=True),
             "cover_days": o["cover_days"],
             "reason": o.get("reason", ""),
         }
@@ -57,9 +58,9 @@ def build_advice_payload(
         {
             "item_name": p["item_name"],
             "unit": p["unit"],
-            "predicted_consumption": p["predicted_consumption"],
-            "predicted_waste": p["predicted_waste"],
-            "prep_less_qty": p["prep_less_qty"],
+            "predicted_consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
+            "predicted_waste": round_display_qty(p["predicted_waste"], p["unit"]),
+            "prep_less_qty": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
         }
         for p in preds
         if p.get("predicted_waste") is not None and (p.get("prep_less_qty") or 0) > 0
@@ -79,9 +80,9 @@ def build_advice_payload(
                 "item_name": p["item_name"],
                 "unit": p["unit"],
                 "model": p["model"],
-                "predicted_consumption": p["predicted_consumption"],
-                "predicted_waste": p["predicted_waste"],
-                "prep_less_qty": p["prep_less_qty"],
+                "predicted_consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
+                "predicted_waste": round_display_qty(p["predicted_waste"], p["unit"]),
+                "prep_less_qty": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
             }
             for p in preds
         ],
@@ -100,7 +101,7 @@ def _template_bullets(context: dict) -> list[str]:
 
     if orders:
         top_orders = ", ".join(
-            f"{o['order_qty']} {o['unit']} {o['item_name']}" for o in orders[:3]
+            f"{format_qty(o['order_qty'], o['unit'], step_half_kg=True)} {o['unit']} {o['item_name']}" for o in orders[:3]
         )
         b1 = f"Order {top_orders} to cover upcoming delivery gaps."
     else:
@@ -109,8 +110,8 @@ def _template_bullets(context: dict) -> list[str]:
     if rising:
         top_w = rising[0]
         b2 = (
-            f"Prep about {top_w['prep_less_qty']} {top_w['unit']} less {top_w['item_name']} "
-            f"(predicted waste {top_w['predicted_waste']} {top_w['unit']})."
+            f"Prep about {format_qty(top_w['prep_less_qty'], top_w['unit'], step_half_kg=True)} {top_w['unit']} less {top_w['item_name']} "
+            f"(predicted waste {format_qty(top_w['predicted_waste'], top_w['unit'])} {top_w['unit']})."
         )
     else:
         b2 = "Not enough history yet for waste-reduction prep adjustments."

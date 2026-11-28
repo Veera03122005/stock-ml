@@ -142,3 +142,64 @@ def test_prep_plan_staff_forbidden_and_new_restaurant_warmup(client, world):
     assert len(items) == 1
     assert items[0]["prep_qty"] is None
     assert "not enough data" in (items[0]["message"] or "").lower()
+
+
+def test_prep_plan_neutral_when_delivery_not_entered_yet(client, world, monkeypatch):
+    rid = world["restaurants"]["r1"]
+    chicken_id = world["items"]["r1_chicken"]
+    owner_h = auth_header(world["tokens"]["owner_a"])
+    today = _today_ist()
+
+    db = SessionLocal()
+    try:
+        db.query(DailyEntry).filter(
+            DailyEntry.restaurant_id == rid,
+            DailyEntry.entry_date == today,
+        ).delete()
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(
+        prep_mod,
+        "predict_for_restaurant",
+        lambda db, restaurant, target_date, **kw: {
+            "weather": {"temp_max": 29.0, "precipitation": 0.0, "heavy_rain": False},
+            "holiday": {"is_holiday": False, "name": None, "type": "none", "verified": True, "days_to_next_holiday": 5},
+            "predictions": [
+                {
+                    "item_id": chicken_id,
+                    "item_name": "Chicken",
+                    "unit": "kg",
+                    "shelf_life_days": 1,
+                    "model": "xgb_pooled",
+                    "predicted_consumption": 36.0,
+                    "predicted_waste": 2.0,
+                    "message": None,
+                }
+            ],
+        },
+    )
+
+    before = client.get(f"/api/restaurants/{rid}/prep-plan?date={today.isoformat()}", headers=owner_h)
+    assert before.status_code == 200
+    item_before = before.get_json()["items"][0]
+    assert item_before["delivery_not_entered"] is True
+    assert item_before["shortfall"] is None
+    assert item_before["shortfall_message"] == "Delivery not entered yet"
+
+    # Once staff saves today's entry with low delivery (5 kg), shortfall shows numerically
+    assert client.post(
+        f"/api/restaurants/{rid}/entries",
+        headers=owner_h,
+        json={
+            "entry_date": today.isoformat(),
+            "entries": [{"item_id": chicken_id, "opening": 0.0, "delivered": 5.0, "closing": 0.0, "wasted": 0.0}],
+        },
+    ).status_code == 201
+
+    after = client.get(f"/api/restaurants/{rid}/prep-plan?date={today.isoformat()}", headers=owner_h)
+    assert after.status_code == 200
+    item_after = after.get_json()["items"][0]
+    assert item_after["delivery_not_entered"] is False
+    assert item_after["shortfall"] == 29.0  # prep 34.0 - delivered 5.0

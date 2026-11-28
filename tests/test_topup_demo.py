@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from backend.config import Config
 from backend.db import SessionLocal
-from backend.models import DailyEntry, Item, Restaurant, RestaurantMember, User
+from backend.models import DailyEntry, Item, Restaurant, RestaurantMember, Supplier, User
 from backend.seed.topup import topup_demo_entries
 
 
@@ -148,5 +148,9 @@ def test_topup_fills_gap_idempotent_and_never_writes_today(app):
     db = SessionLocal()
     try:
         assert db.query(DailyEntry).filter(DailyEntry.restaurant_id == rid, DailyEntry.entry_date == today).count() == 0
+        sups = db.query(Supplier).filter(Supplier.restaurant_id == rid).all()
+        assert len(sups) == 3
+        ch = db.query(Item).filter(Item.restaurant_id == rid, Item.name == "Chicken").first()
+        assert ch.supplier_id is not None
     finally:
         db.close()

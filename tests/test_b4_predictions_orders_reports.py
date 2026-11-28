@@ -78,8 +78,8 @@ def test_predictions_orders_and_reports_with_cost_redaction(client, world):
     assert pred_body["has_pending_today"] is True
     chicken_pred = next(p for p in pred_body["predictions"] if p["item_id"] == chicken_id)
     assert chicken_pred["model"] == "ma7"
-    assert chicken_pred["predicted_consumption"] == round((6 * 38.0 + 40.0) / 7, 2)
-    assert chicken_pred["predicted_waste"] == round((6 * 2.0 + 1.0) / 7, 2)
+    assert chicken_pred["predicted_consumption"] == round((6 * 38.0 + 40.0) / 7, 1)
+    assert chicken_pred["predicted_waste"] == round((6 * 2.0 + 1.0) / 7, 1)
 
     # Orders: Owner sees cost fields, Manager does NOT
     owner_orders = client.get(f"/api/restaurants/{r1}/orders?date={tomorrow}", headers=owner_h).get_json()

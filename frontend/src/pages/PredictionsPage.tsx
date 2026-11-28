@@ -3,6 +3,7 @@ import { Calendar, CloudRain, Info, Sun } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { TodayPrepCard } from "../components/TodayPrepCard";
 import { useAuth } from "../context/AuthContext";
+import { formatQty } from "../lib/format";
 import type { PredictionsResponse } from "../types";
 
 function tomorrowIso() {
@@ -105,13 +106,13 @@ export function PredictionsPage() {
                         <div className="bg-slate-50 rounded-xl p-2.5">
                           <div className="text-[11px] text-slate-500">Forecast consumption</div>
                           <div className="text-base font-bold text-slate-900">
-                            {p.predicted_consumption} {p.unit}
+                            {formatQty(p.predicted_consumption, p.unit)} {p.unit}
                           </div>
                         </div>
                         <div className="bg-slate-50 rounded-xl p-2.5">
                           <div className="text-[11px] text-slate-500">Predicted waste</div>
                           <div className="text-base font-bold text-amber-700">
-                            {p.predicted_waste} {p.unit}
+                            {formatQty(p.predicted_waste, p.unit)} {p.unit}
                           </div>
                         </div>
                       </div>

@@ -16,7 +16,8 @@ from backend.ml.features import (
     compute_causal_features_for_date,
 )
 from backend.ml.waste import predict_waste_for_item
-from backend.models import DailyEntry, Item, Prediction, Restaurant
+from backend.ml.units import format_qty, round_display_qty
+from backend.models import DailyEntry, Insight, Item, Prediction, Restaurant
 
 _CONS_MODEL_CACHE = None
 
@@ -76,6 +77,7 @@ def predict_for_restaurant(
 
     cons_model = load_consumption_model(models_dir)
     results = []
+    predictions_changed = False
 
     for item in items:
         approved_rows = (
@@ -135,7 +137,7 @@ def predict_for_restaurant(
                 models_dir=models_dir,
             )
             prep_less_qty = round(min(pred_waste or 0.0, 0.30 * pred_cons), 2)
-            prep_less_text = f"Prep about {prep_less_qty} {item.unit} less {item.name} tomorrow"
+            prep_less_text = f"Prep about {format_qty(prep_less_qty, item.unit, step_half_kg=True)} {item.unit} less {item.name} tomorrow"
             message = None
             sigma = round(causal["sigma_14d"], 3)
             latest_closing = causal["latest_closing"]
@@ -154,13 +156,14 @@ def predict_for_restaurant(
             )
             model_name = "xgb_pooled" if waste_model_used == "xgb_pooled" else "xgb_pooled"
             prep_less_qty = round(min(pred_waste or 0.0, 0.30 * pred_cons), 2)
-            prep_less_text = f"Prep about {prep_less_qty} {item.unit} less {item.name} tomorrow"
+            prep_less_text = f"Prep about {format_qty(prep_less_qty, item.unit, step_half_kg=True)} {item.unit} less {item.name} tomorrow"
             message = None
             sigma = round(causal["sigma_14d"], 3)
             latest_closing = causal["latest_closing"]
 
         if persist:
             for kind, val in (("consumption", pred_cons), ("waste", pred_waste)):
+                val_f = float(val) if val is not None else None
                 existing = (
                     db.query(Prediction)
                     .filter(
@@ -172,16 +175,19 @@ def predict_for_restaurant(
                     .first()
                 )
                 if existing:
-                    existing.value = val
+                    if existing.value != val_f or existing.model != model_name:
+                        predictions_changed = True
+                    existing.value = val_f
                     existing.model = model_name
                 else:
+                    predictions_changed = True
                     db.add(
                         Prediction(
                             restaurant_id=restaurant.id,
                             item_id=item.id,
                             target_date=target_date,
                             kind=kind,
-                            value=val,
+                            value=val_f,
                             model=model_name,
                         )
                     )
@@ -207,6 +213,11 @@ def predict_for_restaurant(
         )
 
     if persist:
+        if predictions_changed:
+            db.query(Insight).filter(
+                Insight.restaurant_id == restaurant.id,
+                Insight.for_date == target_date,
+            ).delete(synchronize_session=False)
         db.commit()
 
     return {

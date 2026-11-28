@@ -8,8 +8,8 @@ from flask import Blueprint, g, jsonify, request
 from backend.auth.access import error_response, require_restaurant_access, require_role
 from backend.llm.gemini import ADVICE_LABEL, build_advice_payload, generate_advice
 from backend.models import Insight
-from backend.routes.orders import compute_restaurant_orders
-from backend.routes.predictions import compute_restaurant_predictions
+from backend.routes.orders import compute_restaurant_orders, format_orders_payload
+from backend.routes.predictions import compute_restaurant_predictions, format_predictions_payload
 
 insights_bp = Blueprint("insights", __name__)
 
@@ -63,8 +63,8 @@ def get_insights(rid: int):
             200,
         )
 
-    preds_data = compute_restaurant_predictions(g.db, g.restaurant, for_date)
-    orders_data = compute_restaurant_orders(g.db, g.restaurant, for_date)
+    preds_data = format_predictions_payload(compute_restaurant_predictions(g.db, g.restaurant, for_date))
+    orders_data = format_orders_payload(compute_restaurant_orders(g.db, g.restaurant, for_date))
     context = build_advice_payload(for_date.isoformat(), preds_data, orders_data)
     advice = generate_advice(context)
 

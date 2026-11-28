@@ -250,6 +250,8 @@ export interface PrepPlanItem {
   prep_qty: number | null;
   usable_stock: number;
   shortfall: number | null;
+  delivery_not_entered?: boolean;
+  shortfall_message?: string | null;
   reason: string;
   message: string | null;
 }

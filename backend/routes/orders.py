@@ -12,6 +12,7 @@ from backend.auth.access import (
     require_role,
 )
 from backend.ml.orders import generate_orders_for_restaurant
+from backend.ml.units import format_qty, round_display_qty
 
 orders_bp = Blueprint("orders", __name__)
 
@@ -28,6 +29,28 @@ def compute_restaurant_orders(db, restaurant, for_date: date) -> dict:
     return generate_orders_for_restaurant(db=db, restaurant=restaurant, for_date=for_date)
 
 
+def format_orders_payload(payload: dict) -> dict:
+    """Apply unit-aware display rounding to order response lines and reason strings."""
+    formatted_lines = []
+    for o in payload.get("orders", []):
+        unit = str(o.get("unit") or "kg")
+        item = dict(o)
+        item["order_qty"] = round_display_qty(o.get("order_qty"), unit, step_half_kg=True)
+        item["need"] = round_display_qty(o.get("need"), unit)
+        item["safety"] = round_display_qty(o.get("safety"), unit)
+        item["usable_stock"] = round_display_qty(o.get("usable_stock"), unit)
+        if item.get("reasons") and len(item["reasons"]) >= 3 and "buffer" in str(item["reasons"][-2]):
+            reasons = list(item["reasons"])
+            reasons[-2] = f"{format_qty(item['safety'], unit)} {unit} buffer"
+            reasons[-1] = f"{format_qty(item['usable_stock'], unit)} usable leftover"
+            item["reasons"] = reasons
+            item["reason"] = " · ".join(reasons)
+        formatted_lines.append(item)
+    out = dict(payload)
+    out["orders"] = formatted_lines
+    return out
+
+
 @orders_bp.get("/api/restaurants/<int:rid>/orders")
 @require_role("owner", "manager")
 @require_restaurant_access("rid")
@@ -41,5 +64,5 @@ def get_orders(rid: int):
     else:
         for_date = _today_in_tz(g.restaurant.timezone) + timedelta(days=1)
 
-    payload = compute_restaurant_orders(g.db, g.restaurant, for_date)
+    payload = format_orders_payload(compute_restaurant_orders(g.db, g.restaurant, for_date))
     return jsonify(redact_costs(payload, g.current_user.role)), 200
