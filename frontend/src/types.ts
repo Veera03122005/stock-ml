@@ -323,3 +323,61 @@ export interface PurchaseOrderRecord {
   sent_by_name: string | null;
   sent_at: string | null;
 }
+
+export interface WeeklyReportResponse {
+  restaurant_id: number;
+  restaurant_name: string;
+  week_start: string;
+  week_end: string;
+  prev_week_start: string;
+  prev_week_end: string;
+  summary: {
+    food_cost: number;
+    waste_cost: number;
+    waste_pct_of_food_cost: number;
+  };
+  consumption_by_item: Array<{
+    item_id: number;
+    item_name: string;
+    unit: string;
+    qty: number;
+    prev_qty: number;
+    pct_change: number | null;
+  }>;
+  waste_by_item: Array<{
+    item_id: number;
+    item_name: string;
+    unit: string;
+    qty: number;
+    waste_cost: number;
+  }>;
+  top_wasted_items: Array<{
+    item_id: number;
+    item_name: string;
+    unit: string;
+    qty: number;
+    waste_cost: number;
+  }>;
+  stockout_signals: Array<{
+    item_id: number;
+    item_name: string;
+    zero_closing_days: number;
+  }>;
+  forecast_accuracy: {
+    label: string;
+    items: Array<{
+      item_id: number;
+      item_name: string;
+      unit: string;
+      days: number;
+      wape: number | null;
+    }>;
+  };
+  data_discipline: {
+    missing_entry_days: number;
+    late_approvals: number;
+    corrections_made: number;
+  };
+  orders_sent: Array<{ supplier_name: string; count: number }>;
+  email_enabled: boolean;
+}

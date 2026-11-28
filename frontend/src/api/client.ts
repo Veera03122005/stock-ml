@@ -21,6 +21,7 @@ import type {
   Role,
   Supplier,
   User,
+  WeeklyReportResponse,
 } from "../types";
 import {
   MOCK_AUDIT,
@@ -469,5 +470,36 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  async getWeeklyReport(rid: number, weekStart?: string): Promise<WeeklyReportResponse> {
+    return request(
+      `/api/restaurants/${rid}/reports/weekly${weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : ""}`,
+    );
+  },
+
+  async downloadWeeklyReportPdf(rid: number, weekStart?: string): Promise<void> {
+    const qs = new URLSearchParams({ format: "pdf" });
+    if (weekStart) qs.set("week_start", weekStart);
+    const headers: Record<string, string> = {};
+    if (memToken) headers.Authorization = `Bearer ${memToken}`;
+    const resp = await fetch(`${memBaseUrl}/api/restaurants/${rid}/reports/weekly?${qs.toString()}`, { headers });
+    if (!resp.ok) throw new ApiError(resp.status, "HTTP_ERROR", `PDF download failed (${resp.status})`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `smartstock_weekly_${rid}_${weekStart || "latest"}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  async emailWeeklyReport(rid: number, weekStart?: string): Promise<{ sent: boolean; to: string }> {
+    return request(
+      `/api/restaurants/${rid}/reports/weekly/email${weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : ""}`,
+      { method: "POST" },
+    );
   },
 };

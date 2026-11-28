@@ -6,6 +6,7 @@ import {
   CheckSquare,
   ClipboardList,
   FileSpreadsheet,
+  FileText,
   FlaskConical,
   History,
   LogOut,
@@ -43,6 +44,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/people", label: "People", icon: <Users className="w-4 h-4" />, roles: ["owner", "manager"] },
   { to: "/restaurants", label: "Restaurants", icon: <Store className="w-4 h-4" />, roles: ["owner"] },
   { to: "/history", label: "History", icon: <History className="w-4 h-4" />, roles: ["manager"] },
+  { to: "/reports/weekly", label: "Weekly Report", icon: <FileText className="w-4 h-4" />, roles: ["owner"] },
   { to: "/evaluation", label: "Evaluation", icon: <FlaskConical className="w-4 h-4" />, roles: ["owner"] },
   { to: "/profile", label: "Profile", icon: <UserCircle className="w-4 h-4" />, roles: ["owner", "manager", "staff"], bottom: true },
 ];

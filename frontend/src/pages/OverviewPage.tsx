@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { FileText } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -46,11 +48,20 @@ export function OverviewPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-lg font-bold text-slate-900">Restaurant Overview</h1>
-        <p className="text-xs text-slate-500">
-          {selectedRestaurant?.name} · {summary ? `${summary.from} → ${summary.to}` : "Last 30 days"}
-        </p>
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900">Restaurant Overview</h1>
+          <p className="text-xs text-slate-500">
+            {selectedRestaurant?.name} · {summary ? `${summary.from} → ${summary.to}` : "Last 30 days"}
+          </p>
+        </div>
+        <Link
+          to="/reports/weekly"
+          className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 shrink-0"
+        >
+          <FileText className="w-3.5 h-3.5" />
+          Weekly PDF
+        </Link>
       </div>
 
       {err && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{err}</div>}

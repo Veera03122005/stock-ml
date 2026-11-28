@@ -18,6 +18,7 @@ import { PredictionsPage } from "./pages/PredictionsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { RestaurantsPage } from "./pages/RestaurantsPage";
+import { WeeklyReportPage } from "./pages/WeeklyReportPage";
 import type { Role } from "./types";
 
 function RoleRoute({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
@@ -158,6 +159,14 @@ export function App() {
               element={
                 <RoleRoute roles={["owner"]}>
                   <EvaluationPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/reports/weekly"
+              element={
+                <RoleRoute roles={["owner"]}>
+                  <WeeklyReportPage />
                 </RoleRoute>
               }
             />
