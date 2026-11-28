@@ -165,3 +165,50 @@ def test_production_safety_checks_and_no_startup_seed(tmp_path, monkeypatch):
         db.close()
         SessionLocal.remove()
         engine.dispose()
+
+
+def test_init_db_enables_rls_on_postgres_only(tmp_path):
+    from contextlib import contextmanager
+    from backend.db import Base, _make_engine, init_db
+
+    executed_sql: list[str] = []
+
+    class FakeConn:
+        def execute(self, stmt):
+            executed_sql.append(str(stmt))
+
+    class FakePgEngine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        @contextmanager
+        def begin(self):
+            yield FakeConn()
+
+    pg_eng = FakePgEngine()
+    with patch.object(Base.metadata, "create_all") as mock_create:
+        init_db(target_engine=pg_eng)
+        init_db(target_engine=pg_eng)
+        assert mock_create.call_count == 2
+
+    expected_tables = sorted(Base.metadata.tables.keys())
+    assert len(expected_tables) >= 11
+    for tbl in expected_tables:
+        assert f'ALTER TABLE IF EXISTS "{tbl}" ENABLE ROW LEVEL SECURITY' in executed_sql
+    assert len(executed_sql) == 2 * len(expected_tables)
+
+    # SQLite runs create_all cleanly without emitting any RLS statements
+    from sqlalchemy import event
+
+    sqlite_eng = _make_engine(f"sqlite:///{(tmp_path / 'sqlite_rls_skip.db').as_posix()}")
+    sqlite_sql: list[str] = []
+
+    @event.listens_for(sqlite_eng, "before_cursor_execute")
+    def _record_sqlite(_conn, _cursor, statement, _params, _ctx, _many):
+        sqlite_sql.append(statement)
+
+    try:
+        init_db(target_engine=sqlite_eng)
+        assert any("CREATE TABLE" in s for s in sqlite_sql)
+        assert not any("ROW LEVEL SECURITY" in s.upper() for s in sqlite_sql)
+    finally:
+        sqlite_eng.dispose()

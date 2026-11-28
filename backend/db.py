@@ -33,10 +33,17 @@ def configure_db(database_url: str) -> None:
 
 
 def init_db(target_engine=None) -> None:
-    """Create all tables defined on Base.metadata."""
+    """Create all tables defined on Base.metadata and enable RLS on PostgreSQL."""
     import backend.models  # noqa: F401 - ensures all models are registered
 
-    Base.metadata.create_all(bind=target_engine or engine)
+    eng = target_engine or engine
+    Base.metadata.create_all(bind=eng)
+    if eng.dialect.name == "postgresql":
+        with eng.begin() as conn:
+            for table_name in sorted(Base.metadata.tables.keys()):
+                conn.execute(
+                    text(f'ALTER TABLE IF EXISTS "{table_name}" ENABLE ROW LEVEL SECURITY')
+                )
 
 
 @contextmanager
