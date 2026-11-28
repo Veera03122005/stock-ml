@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Calendar, CloudRain, Info, Sun } from "lucide-react";
 import { api, ApiError } from "../api/client";
+import { TodayPrepCard } from "../components/TodayPrepCard";
 import { useAuth } from "../context/AuthContext";
 import type { PredictionsResponse } from "../types";
 
@@ -37,7 +38,9 @@ export function PredictionsPage() {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <TodayPrepCard rid={selectedRid} />
+
+      <div className="flex items-center justify-between gap-2 print:hidden">
         <div>
           <h1 className="text-lg font-bold text-slate-900">ML Predictions</h1>
           <p className="text-xs text-slate-500">Tomorrow&apos;s demand &amp; waste forecast per item.</p>

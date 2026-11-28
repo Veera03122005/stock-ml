@@ -76,7 +76,7 @@ export function AppShell() {
     <div className="min-h-screen bg-slate-50 flex flex-col items-center">
       <div className="w-full max-w-[430px] min-h-screen bg-white shadow-sm border-x border-slate-200 flex flex-col relative pb-20">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 py-2.5">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 py-2.5 print:hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -215,7 +215,7 @@ export function AppShell() {
         </main>
 
         {/* Bottom Mobile Tab Bar */}
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 z-20 w-full max-w-[430px] bg-white border-t border-x border-slate-200 grid grid-cols-4 px-1 py-1.5">
+        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 z-20 w-full max-w-[430px] bg-white border-t border-x border-slate-200 grid grid-cols-4 px-1 py-1.5 print:hidden">
           {bottomNav.map((item) => (
             <NavLink
               key={item.to}

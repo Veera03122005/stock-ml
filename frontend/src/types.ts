@@ -236,3 +236,26 @@ export interface ImportCommitResponse {
   skipped: Array<{ row_index: number; error: string }>;
   warnings: Array<{ row_index?: number; item_id: number; code: string; message: string }>;
 }
+
+export interface PrepPlanItem {
+  item_id: number;
+  item_name: string;
+  unit: string;
+  shelf_life_days: number;
+  model: string;
+  forecast_today: number | null;
+  waste_adjust: number | null;
+  prep_qty: number | null;
+  usable_stock: number;
+  shortfall: number | null;
+  reason: string;
+  message: string | null;
+}
+
+export interface PrepPlanResponse {
+  restaurant_id: number;
+  date: string;
+  weather: { temp_max: number | null; precipitation: number | null; heavy_rain: boolean };
+  holiday: { is_holiday: boolean; name: string | null; type: string; verified: boolean; days_to_next_holiday: number | null };
+  items: PrepPlanItem[];
+}

@@ -9,6 +9,7 @@ import {
   YAxis,
 } from "recharts";
 import { api, ApiError } from "../api/client";
+import { TodayPrepCard } from "../components/TodayPrepCard";
 import { useAuth } from "../context/AuthContext";
 import type { AuditLogItem, DailyEntry, ReportSummaryResponse } from "../types";
 
@@ -53,6 +54,8 @@ export function OverviewPage() {
       </div>
 
       {err && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">{err}</div>}
+
+      <TodayPrepCard rid={selectedRid} />
 
       {summary && (
         <>

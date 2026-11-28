@@ -12,6 +12,7 @@ import type {
   ItemMeta,
   OrdersResponse,
   PredictionsResponse,
+  PrepPlanResponse,
   ReportSummaryResponse,
   Restaurant,
   Role,
@@ -412,5 +413,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ rows }),
     });
+  },
+
+  async getPrepPlan(rid: number, date?: string): Promise<PrepPlanResponse> {
+    return request(`/api/restaurants/${rid}/prep-plan${date ? `?date=${encodeURIComponent(date)}` : ""}`);
   },
 };

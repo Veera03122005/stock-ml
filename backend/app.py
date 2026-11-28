@@ -16,6 +16,7 @@ from backend.routes.insights import insights_bp
 from backend.routes.items import items_bp
 from backend.routes.orders import orders_bp
 from backend.routes.predictions import predictions_bp
+from backend.routes.prep import prep_bp
 from backend.routes.reports import reports_bp
 from backend.routes.restaurants import restaurants_bp
 from backend.routes.users import users_bp
@@ -68,6 +69,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(entries_bp)
     app.register_blueprint(imports_bp)
     app.register_blueprint(predictions_bp)
+    app.register_blueprint(prep_bp)
     app.register_blueprint(orders_bp)
     app.register_blueprint(insights_bp)
     app.register_blueprint(reports_bp)
