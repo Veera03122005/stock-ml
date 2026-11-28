@@ -42,7 +42,7 @@ class Config:
     DEMO_STAFF_PASSWORD: str = os.getenv("DEMO_STAFF_PASSWORD", "DemoStaff123!")
 
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
     CALENDARIFIC_API_KEY: str = os.getenv("CALENDARIFIC_API_KEY", "")
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "*")
 

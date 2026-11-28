@@ -148,7 +148,7 @@ def generate_advice(context: dict, api_key: str | None = None) -> dict:
     """Generate 4 concise manager bullets via Gemini, falling back to deterministic template."""
     safe_context = _strip_costs_recursive(context)
     key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
-    model_name = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-2.5-flash").strip()
+    model_name = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-3-flash-preview").strip()
 
     if key:
         try:
