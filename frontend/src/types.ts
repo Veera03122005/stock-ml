@@ -124,6 +124,7 @@ export interface OrderLine {
   reasons: string[];
   cost_per_unit?: number;
   order_value?: number;
+  pending_approval?: boolean;
 }
 
 export interface OrdersResponse {
@@ -153,6 +154,7 @@ export interface ReportSummaryResponse {
     waste_qty: number;
     food_cost?: number;
     waste_cost?: number;
+    waste_pct_of_food_cost?: number;
   };
   by_item: Array<{
     item_id: number;

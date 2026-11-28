@@ -71,14 +71,6 @@ export function OverviewPage() {
       {summary && (
         <>
           <div className="grid grid-cols-2 gap-2.5">
-            <div className="bg-white border border-slate-200 rounded-2xl p-3">
-              <div className="text-[11px] text-slate-500">Consumption</div>
-              <div className="text-lg font-bold text-slate-900">{summary.totals.consumption_qty.toLocaleString()}</div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-2xl p-3">
-              <div className="text-[11px] text-slate-500">Waste Qty</div>
-              <div className="text-lg font-bold text-amber-700">{summary.totals.waste_qty.toLocaleString()}</div>
-            </div>
             {summary.totals.food_cost !== undefined && (
               <div className="bg-white border border-slate-200 rounded-2xl p-3">
                 <div className="text-[11px] text-slate-500">Food Cost</div>
@@ -91,16 +83,26 @@ export function OverviewPage() {
                 <div className="text-lg font-bold text-rose-700">₹{summary.totals.waste_cost.toLocaleString()}</div>
               </div>
             )}
+            <div className="bg-white border border-slate-200 rounded-2xl p-3">
+              <div className="text-[11px] text-slate-500">Waste % of Food Cost</div>
+              <div className="text-lg font-bold text-amber-700">
+                {(
+                  summary.totals.waste_pct_of_food_cost ??
+                  (summary.totals.food_cost && summary.totals.food_cost > 0
+                    ? Number((((summary.totals.waste_cost ?? 0) / summary.totals.food_cost) * 100).toFixed(2))
+                    : 0)
+                ).toFixed(1)}%
+              </div>
+            </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3">
+              <div className="text-[11px] text-amber-800">Pending Approvals</div>
+              <div className="text-lg font-bold text-amber-900">{summary.pending_approvals_count}</div>
+            </div>
           </div>
 
-          <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs font-medium text-amber-900 flex items-center justify-between">
-            <span>Pending entry approvals</span>
-            <span className="font-bold">{summary.pending_approvals_count}</span>
-          </div>
-
-          {/* Consumption Trend Chart */}
+          {/* Food Cost Trend Chart (₹) */}
           <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
-            <div className="text-xs font-bold text-slate-800 mb-2">Daily Consumption Trend</div>
+            <div className="text-xs font-bold text-slate-800 mb-2">Daily Food Cost Trend (₹)</div>
             {summary.daily_trend.length === 0 ? (
               <div className="text-xs text-slate-400 py-6 text-center">No entries yet in range.</div>
             ) : (
@@ -109,18 +111,18 @@ export function OverviewPage() {
                   <BarChart data={summary.daily_trend.slice(-14)}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v) => String(v).slice(5)} />
-                    <YAxis tick={{ fontSize: 10 }} width={32} />
-                    <Tooltip />
-                    <Bar dataKey="consumption_qty" name="Consumption" fill="#059669" radius={[4, 4, 0, 0]} />
+                    <YAxis tick={{ fontSize: 10 }} width={40} />
+                    <Tooltip formatter={(v) => [`₹${Number(v).toLocaleString()}`, "Food Cost"]} />
+                    <Bar dataKey="food_cost" name="Food Cost (₹)" fill="#059669" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             )}
           </div>
 
-          {/* Waste Trend Chart */}
+          {/* Waste Cost Trend Chart (₹) */}
           <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
-            <div className="text-xs font-bold text-slate-800 mb-2">Daily Waste Trend</div>
+            <div className="text-xs font-bold text-slate-800 mb-2">Daily Waste Cost Trend (₹)</div>
             {summary.daily_trend.length === 0 ? (
               <div className="text-xs text-slate-400 py-6 text-center">No waste data yet.</div>
             ) : (
@@ -129,9 +131,9 @@ export function OverviewPage() {
                   <BarChart data={summary.daily_trend.slice(-14)}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v) => String(v).slice(5)} />
-                    <YAxis tick={{ fontSize: 10 }} width={32} />
-                    <Tooltip />
-                    <Bar dataKey="waste_qty" name="Waste" fill="#d97706" radius={[4, 4, 0, 0]} />
+                    <YAxis tick={{ fontSize: 10 }} width={36} />
+                    <Tooltip formatter={(v) => [`₹${Number(v).toLocaleString()}`, "Waste Cost"]} />
+                    <Bar dataKey="waste_cost" name="Waste Cost (₹)" fill="#d97706" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

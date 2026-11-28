@@ -106,7 +106,9 @@ def test_weekly_report_numbers_rbac_causality_and_pdf(client, world):
     assert ch_cons["pct_change"] == 100.0
     assert body["data_discipline"]["corrections_made"] == 1
     assert body["data_discipline"]["missing_entry_days"] == 0
-    assert any(s["item_id"] == chicken_id and s["zero_closing_days"] == 1 for s in body["stockout_signals"])
+    # Perishables (shelf_life_days <= 1, like Chicken) excluded from zero_closing_days
+    assert not any(s["item_id"] == chicken_id for s in body["stockout_signals"])
+    assert any(s["item_id"] == rice_id and s["zero_closing_days"] == 1 for s in body["stockout_signals"])
     assert body["orders_sent"][0]["count"] == 1
 
     baseline_acc = body["forecast_accuracy"]["items"]

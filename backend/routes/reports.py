@@ -133,6 +133,10 @@ def report_summary(rid: int):
         dt["food_cost"] = round(dt["food_cost"] + fc, 2)
         dt["waste_cost"] = round(dt["waste_cost"] + wc, 2)
 
+    total_food_cost = round(total_food_cost, 2)
+    total_waste_cost = round(total_waste_cost, 2)
+    waste_pct = round((total_waste_cost / total_food_cost) * 100, 2) if total_food_cost > 0 else 0.0
+
     payload = {
         "restaurant_id": rid,
         "from": from_date.isoformat(),
@@ -141,8 +145,9 @@ def report_summary(rid: int):
         "totals": {
             "consumption_qty": round(total_cons, 2),
             "waste_qty": round(total_waste, 2),
-            "food_cost": round(total_food_cost, 2),
-            "waste_cost": round(total_waste_cost, 2),
+            "food_cost": total_food_cost,
+            "waste_cost": total_waste_cost,
+            "waste_pct_of_food_cost": waste_pct,
         },
         "by_item": list(by_item_map.values()),
         "daily_trend": list(daily_map.values()),

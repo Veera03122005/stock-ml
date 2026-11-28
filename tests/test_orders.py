@@ -219,3 +219,74 @@ def test_live_order_engine_loads_15x_per_item_z_policy(app, world):
         assert p_order["safety"] == round(1.39 * (2 ** 0.5) * p_sigma, 2)
     finally:
         db.close()
+
+
+def test_orders_use_submitted_entries_and_flag_pending_approval(client, world):
+    from datetime import date, timedelta
+    from backend.db import SessionLocal
+    from backend.models import DailyEntry
+    from tests.conftest import auth_header
+
+    r1 = world["restaurants"]["r1"]
+    rice_id = world["items"]["r1_rice"]
+    owner_h = auth_header(world["tokens"]["owner_a"])
+    today = date.fromisoformat(world["today"])
+    yesterday = today - timedelta(days=1)
+    tomorrow = today + timedelta(days=1)
+
+    db = SessionLocal()
+    try:
+        db.query(DailyEntry).filter(
+            DailyEntry.restaurant_id == r1,
+            DailyEntry.item_id == rice_id,
+            DailyEntry.entry_date == today,
+        ).delete()
+        # 8 approved days ending at today-3 (closing = 10), then 2 SUBMITTED days ending yesterday (closing = 42.5)
+        for off in range(10, 2, -1):
+            d = today - timedelta(days=off)
+            db.add(DailyEntry(
+                restaurant_id=r1, item_id=rice_id, entry_date=d,
+                opening=10.0, delivered=25.0, closing=10.0, wasted=0.0, consumption=25.0,
+                status="approved", entered_by=world["users"]["staff1"], entered_by_role="staff",
+                approved_by=world["users"]["mgr1"],
+            ))
+        for d in (today - timedelta(days=2), yesterday):
+            db.add(DailyEntry(
+                restaurant_id=r1, item_id=rice_id, entry_date=d,
+                opening=10.0, delivered=57.5, closing=42.5, wasted=0.0, consumption=25.0,
+                status="submitted", entered_by=world["users"]["staff1"], entered_by_role="staff",
+            ))
+        db.commit()
+    finally:
+        db.close()
+
+    # Orders for tomorrow & prep-plan for today must BOTH show usable_stock == 42.5 (from submitted entry!)
+    orders_resp = client.get(f"/api/restaurants/{r1}/orders?date={tomorrow.isoformat()}", headers=owner_h)
+    prep_resp = client.get(f"/api/restaurants/{r1}/prep-plan?date={today.isoformat()}", headers=owner_h)
+    assert orders_resp.status_code == 200
+    assert prep_resp.status_code == 200
+
+    rice_order = next(o for o in orders_resp.get_json()["orders"] if o["item_id"] == rice_id)
+    rice_prep = next(p for p in prep_resp.get_json()["items"] if p["item_id"] == rice_id)
+
+    assert rice_order["usable_stock"] == 42.5
+    assert rice_prep["usable_stock"] == 42.5
+    assert rice_order["pending_approval"] is True
+    assert "pending approval" in rice_order["reason"]
+
+    # When today also has a submitted entry (closing = 50), tomorrow's order uses 50 and still flags pending approval
+    db = SessionLocal()
+    try:
+        db.add(DailyEntry(
+            restaurant_id=r1, item_id=rice_id, entry_date=today,
+            opening=42.5, delivered=32.5, closing=50.0, wasted=0.0, consumption=25.0,
+            status="submitted", entered_by=world["users"]["staff1"], entered_by_role="staff",
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    orders_after = client.get(f"/api/restaurants/{r1}/orders?date={tomorrow.isoformat()}", headers=owner_h)
+    rice_order_after = next(o for o in orders_after.get_json()["orders"] if o["item_id"] == rice_id)
+    assert rice_order_after["usable_stock"] == 50
+    assert rice_order_after["pending_approval"] is True

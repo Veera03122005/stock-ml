@@ -136,7 +136,7 @@ def compute_weekly_report(db, restaurant, week_start: date) -> dict:
             }
         )
         zc = zero_closing_days.get(it.id, 0)
-        if zc > 0:
+        if it.shelf_life_days > 1 and zc > 0:
             stockout_signals.append(
                 {
                     "item_id": it.id,

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Save } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { formatQty } from "../lib/format";
 import type { DailyEntry, EntryWarning, ItemMeta } from "../types";
 
 interface DraftRow {
@@ -10,11 +11,14 @@ interface DraftRow {
   name: string;
   unit: string;
   yesterday_closing: number | null;
+  initial_opening: string;
   opening: string;
   delivered: string;
   closing: string;
   wasted: string;
+  had_existing: boolean;
   status?: "submitted" | "approved";
+  inline_error?: string;
 }
 
 export function DailyEntryPage() {
@@ -40,15 +44,18 @@ export function DailyEntryPage() {
       const drafts: DraftRow[] = res.items_meta.map((m: ItemMeta) => {
         const existing = byItem.get(m.item_id);
         const yClose = m.yesterday_closing;
+        const initOpen = existing ? String(existing.opening) : yClose !== null ? String(yClose) : "";
         return {
           item_id: m.item_id,
           name: m.name,
           unit: m.unit,
           yesterday_closing: yClose,
-          opening: existing ? String(existing.opening) : yClose !== null ? String(yClose) : "0",
-          delivered: existing ? String(existing.delivered) : "0",
-          closing: existing ? String(existing.closing) : "0",
-          wasted: existing ? String(existing.wasted) : "0",
+          initial_opening: initOpen,
+          opening: initOpen,
+          delivered: existing ? String(existing.delivered) : "",
+          closing: existing ? String(existing.closing) : "",
+          wasted: existing ? String(existing.wasted) : "",
+          had_existing: Boolean(existing),
           status: existing?.status,
         };
       });
@@ -65,12 +72,24 @@ export function DailyEntryPage() {
   }, [selectedRid, entryDate]);
 
   const updateField = (itemId: number, field: "opening" | "delivered" | "closing" | "wasted", val: string) => {
-    setRows((prev) => prev.map((r) => (r.item_id === itemId ? { ...r, [field]: val } : r)));
+    setRows((prev) =>
+      prev.map((r) => (r.item_id === itemId ? { ...r, [field]: val, inline_error: undefined } : r)),
+    );
   };
 
   const num = (v: string) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? n : 0;
+  };
+
+  const isRowTouchedWithoutClosing = (r: DraftRow) => {
+    if (r.status === "approved" || r.closing.trim() !== "") return false;
+    return (
+      r.delivered.trim() !== "" ||
+      r.wasted.trim() !== "" ||
+      r.opening.trim() !== r.initial_opening.trim() ||
+      r.had_existing
+    );
   };
 
   const handleSaveAll = async (e: React.FormEvent) => {
@@ -86,7 +105,29 @@ export function DailyEntryPage() {
       return;
     }
 
-    const payload = editable.map((r) => ({
+    let hasMissingClosing = false;
+    setRows((prev) =>
+      prev.map((r) => {
+        if (isRowTouchedWithoutClosing(r)) {
+          hasMissingClosing = true;
+          return { ...r, inline_error: "Enter closing" };
+        }
+        return { ...r, inline_error: undefined };
+      }),
+    );
+
+    if (hasMissingClosing) {
+      setError("Enter closing quantity for all updated items before saving.");
+      return;
+    }
+
+    const readyRows = editable.filter((r) => r.closing.trim() !== "");
+    if (readyRows.length === 0) {
+      setError("Enter closing quantity for at least one item before saving.");
+      return;
+    }
+
+    const payload = readyRows.map((r) => ({
       item_id: r.item_id,
       opening: num(r.opening),
       delivered: num(r.delivered),
@@ -162,13 +203,15 @@ export function DailyEntryPage() {
       ) : (
         <div className="space-y-3">
           {rows.map((r) => {
+            const hasClosing = r.closing.trim() !== "";
             const opening = num(r.opening);
             const delivered = num(r.delivered);
             const closing = num(r.closing);
             const wasted = num(r.wasted);
-            const consumption = Number((opening + delivered - closing - wasted).toFixed(2));
-            const negConsumption = consumption < 0;
+            const consumption = hasClosing ? Number((opening + delivered - closing - wasted).toFixed(2)) : null;
+            const negConsumption = consumption !== null && consumption < 0;
             const mismatch =
+              r.opening.trim() !== "" &&
               r.yesterday_closing !== null &&
               r.yesterday_closing > 0 &&
               Math.abs(opening - r.yesterday_closing) / r.yesterday_closing > 0.05;
@@ -178,7 +221,7 @@ export function DailyEntryPage() {
               <div
                 key={r.item_id}
                 className={`rounded-2xl border p-3.5 bg-white space-y-2.5 ${
-                  negConsumption ? "border-rose-300 bg-rose-50/30" : "border-slate-200"
+                  negConsumption || r.inline_error ? "border-rose-300 bg-rose-50/30" : "border-slate-200"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -187,7 +230,9 @@ export function DailyEntryPage() {
                       {r.name} <span className="text-xs text-slate-500 font-normal">({r.unit})</span>
                     </div>
                     {r.yesterday_closing !== null && (
-                      <div className="text-[11px] text-slate-500">Yesterday closing: {r.yesterday_closing} {r.unit}</div>
+                      <div className="text-[11px] text-slate-500">
+                        Yesterday closing: {formatQty(r.yesterday_closing, r.unit)} {r.unit}
+                      </div>
                     )}
                   </div>
                   {r.status ? (
@@ -210,22 +255,25 @@ export function DailyEntryPage() {
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      ["opening", "Opening"],
-                      ["delivered", "Delivered"],
-                      ["closing", "Closing"],
-                      ["wasted", "Wasted"],
+                      ["opening", "Opening", "0"],
+                      ["delivered", "Delivered", "0"],
+                      ["closing", "Closing", "Enter closing"],
+                      ["wasted", "Wasted", "0"],
                     ] as const
-                  ).map(([field, label]) => (
+                  ).map(([field, label, placeholder]) => (
                     <label key={field} className="block">
                       <span className="text-[11px] font-medium text-slate-600">{label}</span>
                       <input
                         type="number"
                         step="0.1"
                         min="0"
+                        placeholder={placeholder}
                         disabled={locked}
                         value={r[field]}
                         onChange={(e) => updateField(r.item_id, field, e.target.value)}
-                        className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm disabled:bg-slate-100"
+                        className={`mt-0.5 w-full rounded-lg border px-2.5 py-1.5 text-sm disabled:bg-slate-100 ${
+                          field === "closing" && r.inline_error ? "border-rose-400" : "border-slate-300"
+                        }`}
                       />
                     </label>
                   ))}
@@ -233,21 +281,35 @@ export function DailyEntryPage() {
 
                 <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-xs">
                   <span className="text-slate-500">Live consumption</span>
-                  <span className={`font-bold ${negConsumption ? "text-rose-700" : "text-slate-900"}`}>
-                    {consumption} {r.unit}
+                  <span
+                    className={`font-bold ${
+                      consumption === null
+                        ? "text-slate-400"
+                        : negConsumption
+                        ? "text-rose-700"
+                        : "text-slate-900"
+                    }`}
+                  >
+                    {consumption === null ? "—" : `${formatQty(consumption, r.unit)} ${r.unit}`}
                   </span>
                 </div>
 
+                {r.inline_error && (
+                  <div className="text-[11px] text-rose-700 flex items-center gap-1 font-medium">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    {r.inline_error}
+                  </div>
+                )}
                 {negConsumption && (
                   <div className="text-[11px] text-rose-700 flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     Consumption cannot be negative. Check closing or delivered.
                   </div>
                 )}
-                {mismatch && !negConsumption && (
+                {mismatch && !negConsumption && !r.inline_error && (
                   <div className="text-[11px] text-amber-700 flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    Opening differs &gt;5% from yesterday&apos;s closing ({r.yesterday_closing}).
+                    Opening differs &gt;5% from yesterday&apos;s closing ({formatQty(r.yesterday_closing, r.unit)}).
                   </div>
                 )}
               </div>

@@ -39,10 +39,13 @@ def format_orders_payload(payload: dict) -> dict:
         item["need"] = round_display_qty(o.get("need"), unit)
         item["safety"] = round_display_qty(o.get("safety"), unit)
         item["usable_stock"] = round_display_qty(o.get("usable_stock"), unit)
-        if item.get("reasons") and len(item["reasons"]) >= 3 and "buffer" in str(item["reasons"][-2]):
+        if item.get("reasons") and "buffer" in str(item["reason"] or ""):
             reasons = list(item["reasons"])
-            reasons[-2] = f"{format_qty(item['safety'], unit)} {unit} buffer"
-            reasons[-1] = f"{format_qty(item['usable_stock'], unit)} usable leftover"
+            for idx, r_txt in enumerate(reasons):
+                if "buffer" in str(r_txt):
+                    reasons[idx] = f"{format_qty(item['safety'], unit)} {unit} buffer"
+                elif "usable leftover" in str(r_txt):
+                    reasons[idx] = f"{format_qty(item['usable_stock'], unit)} usable leftover"
             item["reasons"] = reasons
             item["reason"] = " · ".join(reasons)
         formatted_lines.append(item)

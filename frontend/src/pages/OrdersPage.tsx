@@ -252,6 +252,11 @@ export function OrdersPage() {
                 <div className="flex items-center gap-2">
                   <ShoppingCart className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span className="font-semibold text-sm text-slate-900">{o.item_name}</span>
+                  {o.pending_approval && (
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                      pending approval
+                    </span>
+                  )}
                 </div>
                 <span className="text-base font-bold text-emerald-700">
                   {formatQty(o.order_qty, o.unit)} {o.unit}

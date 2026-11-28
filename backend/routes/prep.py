@@ -70,15 +70,18 @@ def compute_prep_plan(db, restaurant, target_date: date) -> dict:
     }
     yesterday = target_date - timedelta(days=1)
 
-    yesterday_entries = {
-        e.item_id: e
-        for e in db.query(DailyEntry)
+    latest_closing_by_item: dict[int, float] = {}
+    for e in (
+        db.query(DailyEntry)
         .filter(
             DailyEntry.restaurant_id == restaurant.id,
-            DailyEntry.entry_date == yesterday,
+            DailyEntry.entry_date < target_date,
         )
+        .order_by(DailyEntry.entry_date.desc())
         .all()
-    }
+    ):
+        if e.item_id not in latest_closing_by_item:
+            latest_closing_by_item[e.item_id] = float(e.closing)
     today_entries = {
         e.item_id: e
         for e in db.query(DailyEntry)
@@ -111,9 +114,8 @@ def compute_prep_plan(db, restaurant, target_date: date) -> dict:
         gap = max(1, int(item.delivery_gap_days if item else 1))
         unit = str(pred.get("unit") or (item.unit if item else "kg"))
 
-        y_entry = yesterday_entries.get(item_id)
         t_entry = today_entries.get(item_id)
-        prev_closing = 0.0 if shelf_life <= 1 else (float(y_entry.closing) if y_entry else 0.0)
+        prev_closing = 0.0 if shelf_life <= 1 else latest_closing_by_item.get(item_id, 0.0)
         delivered_today = float(t_entry.delivered) if t_entry else 0.0
         usable_stock = round_display_qty(max(0.0, prev_closing + delivered_today), unit)
 

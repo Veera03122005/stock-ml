@@ -92,6 +92,7 @@ def calculate_order_line(
     context_tags: list[str] | None = None,
     z_override: float | None = None,
     z_source: str | None = None,
+    stock_pending_approval: bool = False,
 ) -> dict:
     """Calculate one item's order suggestion (consumption need + safety buffer - usable stock)."""
     cover_days = max(1, int(delivery_gap_days))
@@ -112,6 +113,7 @@ def calculate_order_line(
             "cost_per_unit": round(float(cost_per_unit), 2),
             "order_value": 0.0,
             "z_source": z_source or "shelf_bucket",
+            "pending_approval": False,
         }
 
     cons_horizon = [float(x) for x in forecast_consumptions[:cover_days]]
@@ -138,6 +140,8 @@ def calculate_order_line(
         reasons.extend(context_tags)
     reasons.append(f"{format_qty(safety, unit)} {unit} buffer")
     reasons.append(f"{format_qty(usable_stock, unit)} usable leftover")
+    if stock_pending_approval:
+        reasons.append("pending approval")
 
     return {
         "item_id": item_id,
@@ -153,6 +157,7 @@ def calculate_order_line(
         "cost_per_unit": round(float(cost_per_unit), 2),
         "order_value": order_value,
         "z_source": resolved_z_source,
+        "pending_approval": bool(stock_pending_approval),
     }
 
 
@@ -232,7 +237,20 @@ def generate_orders_for_restaurant(
                     cons_list.append(float(match["predicted_consumption"]))
                     waste_list.append(float(match["predicted_waste"] or 0.0))
 
-        latest_closing = float(p.get("_latest_closing", 0.0))
+        latest_entry = (
+            db.query(DailyEntry)
+            .filter(
+                DailyEntry.restaurant_id == restaurant.id,
+                DailyEntry.item_id == item.id,
+                DailyEntry.entry_date < for_date,
+            )
+            .order_by(DailyEntry.entry_date.desc())
+            .first()
+        )
+        latest_closing = float(latest_entry.closing) if latest_entry else 0.0
+        stock_pending_approval = bool(
+            latest_entry and latest_entry.status == "submitted" and item.shelf_life_days > 1
+        )
         expired = _compute_expired_portion(db, restaurant.id, item, for_date, latest_closing)
         z_val, z_src = resolve_order_z(item.name, item.shelf_life_days, z_policy)
 
@@ -252,6 +270,7 @@ def generate_orders_for_restaurant(
             context_tags=tags,
             z_override=z_val,
             z_source=z_src,
+            stock_pending_approval=stock_pending_approval,
         )
         total_order_value = round(total_order_value + line["order_value"], 2)
 

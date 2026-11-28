@@ -44,11 +44,11 @@ def build_advice_payload(
 
     order_lines = [
         {
-            "item_name": o["item_name"],
+            "item": o["item_name"],
             "unit": o["unit"],
-            "order_qty": round_display_qty(o["order_qty"], o["unit"], step_half_kg=True),
-            "cover_days": o["cover_days"],
-            "reason": o.get("reason", ""),
+            "quantity": round_display_qty(o["order_qty"], o["unit"], step_half_kg=True),
+            "days covered": o["cover_days"],
+            "notes": o.get("reason", ""),
         }
         for o in orders
         if (o.get("order_qty") or 0) > 0
@@ -56,11 +56,11 @@ def build_advice_payload(
 
     prep_less = [
         {
-            "item_name": p["item_name"],
+            "item": p["item_name"],
             "unit": p["unit"],
-            "predicted_consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
-            "predicted_waste": round_display_qty(p["predicted_waste"], p["unit"]),
-            "prep_less_qty": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
+            "expected consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
+            "expected waste": round_display_qty(p["predicted_waste"], p["unit"]),
+            "reduce prep by": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
         }
         for p in preds
         if p.get("predicted_waste") is not None and (p.get("prep_less_qty") or 0) > 0
@@ -68,40 +68,55 @@ def build_advice_payload(
 
     rising_waste = sorted(
         prep_less,
-        key=lambda x: float(x.get("predicted_waste") or 0.0),
+        key=lambda x: float(x.get("expected waste") or 0.0),
         reverse=True,
     )[:3]
 
+    w_raw = predictions_data.get("weather") or {}
+    h_raw = predictions_data.get("holiday") or {}
+    weather_plain = {
+        "max temperature (°C)": w_raw.get("temp_max"),
+        "rain (mm)": w_raw.get("precipitation", 0),
+        "heavy rain expected": bool(w_raw.get("heavy_rain")),
+    }
+    holiday_plain = {
+        "is holiday": bool(h_raw.get("is_holiday")),
+        "holiday name": h_raw.get("name"),
+        "holiday demand type": h_raw.get("type"),
+        "days to next holiday": h_raw.get("days_to_next_holiday"),
+    }
+
     payload = {
-        "for_date": for_date,
-        "orders_to_place": order_lines,
-        "predictions": [
+        "date": for_date,
+        "recommended orders": order_lines,
+        "expected demand and prep adjustments": [
             {
-                "item_name": p["item_name"],
+                "item": p["item_name"],
                 "unit": p["unit"],
                 "model": p["model"],
-                "predicted_consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
-                "predicted_waste": round_display_qty(p["predicted_waste"], p["unit"]),
-                "prep_less_qty": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
+                "expected consumption": round_display_qty(p["predicted_consumption"], p["unit"]),
+                "expected waste": round_display_qty(p["predicted_waste"], p["unit"]),
+                "reduce prep by": round_display_qty(p["prep_less_qty"], p["unit"], step_half_kg=True),
             }
             for p in preds
         ],
-        "rising_waste_items": rising_waste,
-        "weather": predictions_data.get("weather") or {},
-        "holiday": predictions_data.get("holiday") or {},
+        "highest waste risk items": rising_waste,
+        "weather forecast": weather_plain,
+        "holiday context": holiday_plain,
     }
     return _strip_costs_recursive(payload)
 
 
 def _template_bullets(context: dict) -> list[str]:
-    orders = context.get("orders_to_place") or []
-    rising = context.get("rising_waste_items") or []
-    weather = context.get("weather") or {}
-    holiday = context.get("holiday") or {}
+    orders = context.get("recommended orders") or context.get("orders_to_place") or []
+    rising = context.get("highest waste risk items") or context.get("rising_waste_items") or []
+    weather = context.get("weather forecast") or context.get("weather") or {}
+    holiday = context.get("holiday context") or context.get("holiday") or {}
 
     if orders:
         top_orders = ", ".join(
-            f"{format_qty(o['order_qty'], o['unit'], step_half_kg=True)} {o['unit']} {o['item_name']}" for o in orders[:3]
+            f"{format_qty(o.get('quantity', o.get('order_qty')), o['unit'], step_half_kg=True)} {o['unit']} {o.get('item', o.get('item_name'))}"
+            for o in orders[:3]
         )
         b1 = f"Order {top_orders} to cover upcoming delivery gaps."
     else:
@@ -109,25 +124,36 @@ def _template_bullets(context: dict) -> list[str]:
 
     if rising:
         top_w = rising[0]
+        w_name = top_w.get("item", top_w.get("item_name"))
+        w_qty = top_w.get("reduce prep by", top_w.get("prep_less_qty"))
+        w_exp = top_w.get("expected waste", top_w.get("predicted_waste"))
         b2 = (
-            f"Prep about {format_qty(top_w['prep_less_qty'], top_w['unit'], step_half_kg=True)} {top_w['unit']} less {top_w['item_name']} "
-            f"(predicted waste {format_qty(top_w['predicted_waste'], top_w['unit'])} {top_w['unit']})."
+            f"Prep about {format_qty(w_qty, top_w['unit'], step_half_kg=True)} {top_w['unit']} less {w_name} "
+            f"(expected waste {format_qty(w_exp, top_w['unit'])} {top_w['unit']})."
         )
     else:
         b2 = "Not enough history yet for waste-reduction prep adjustments."
 
     reasons = []
-    if holiday.get("is_holiday") and holiday.get("name"):
-        reasons.append(f"Holiday impact: {holiday['name']} ({holiday.get('type', 'general')})")
-    elif holiday.get("days_to_next_holiday") is not None:
-        reasons.append(f"Next holiday in {holiday['days_to_next_holiday']} days")
-    if weather.get("temp_max") is not None:
-        rain_note = "heavy rain expected" if weather.get("heavy_rain") else f"precip {weather.get('precipitation', 0)} mm"
-        reasons.append(f"Weather forecast: {weather['temp_max']} C max, {rain_note}")
+    is_hol = holiday.get("is holiday", holiday.get("is_holiday"))
+    hol_name = holiday.get("holiday name", holiday.get("name"))
+    hol_type = holiday.get("holiday demand type", holiday.get("type", "general"))
+    days_next = holiday.get("days to next holiday", holiday.get("days_to_next_holiday"))
+    if is_hol and hol_name:
+        reasons.append(f"Holiday impact: {hol_name} ({hol_type})")
+    elif days_next is not None:
+        reasons.append(f"Next holiday in {days_next} days")
+
+    t_max = weather.get("max temperature (°C)", weather.get("temp_max"))
+    rain_mm = weather.get("rain (mm)", weather.get("precipitation", 0))
+    heavy_rain = weather.get("heavy rain expected", weather.get("heavy_rain"))
+    if t_max is not None:
+        rain_note = "heavy rain expected" if heavy_rain else f"rain {rain_mm} mm"
+        reasons.append(f"Weather forecast: {t_max}°C max, {rain_note}")
     b3 = ". ".join(reasons) + "." if reasons else "No active weather or holiday demand shifts detected for this date."
 
     if rising:
-        names = ", ".join(r["item_name"] for r in rising[:2])
+        names = ", ".join(r.get("item", r.get("item_name")) for r in rising[:2])
         b4 = f"Batch-prep {names} closer to service hours and review closing counts before next order."
     else:
         b4 = "Keep logging daily closing and waste quantities consistently to unlock ML forecasts."

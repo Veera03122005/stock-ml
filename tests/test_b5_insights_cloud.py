@@ -314,11 +314,19 @@ def test_advice_payload_matches_orders_display_rounding_and_invalidation(client,
         assert mock_adv.call_count == 1
 
     # Every order quantity in Gemini payload MUST equal the exact value on the Order List screen
-    for line in captured["ctx"]["orders_to_place"]:
-        assert line["order_qty"] == orders_map[line["item_name"]]["order_qty"]
-    for p_line in captured["ctx"]["predictions"]:
-        assert p_line["predicted_consumption"] == preds_map[p_line["item_name"]]["predicted_consumption"]
-        assert p_line["prep_less_qty"] == preds_map[p_line["item_name"]]["prep_less_qty"]
+    # And plain-language keys must be used (no raw field names like temp_max/precipitation/days_to_next_holiday)
+    ctx_str = str(captured["ctx"])
+    for raw_key in ("temp_max", "precipitation", "heavy_rain", "days_to_next_holiday", "orders_to_place"):
+        assert raw_key not in ctx_str
+    assert "max temperature (°C)" in ctx_str
+    assert "rain (mm)" in ctx_str
+    assert "days to next holiday" in ctx_str
+
+    for line in captured["ctx"]["recommended orders"]:
+        assert line["quantity"] == orders_map[line["item"]]["order_qty"]
+    for p_line in captured["ctx"]["expected demand and prep adjustments"]:
+        assert p_line["expected consumption"] == preds_map[p_line["item"]]["predicted_consumption"]
+        assert p_line["reduce prep by"] == preds_map[p_line["item"]]["prep_less_qty"]
 
     # Saving an entry invalidates cached insight so insights recompute on next call
     save_r = client.post(
