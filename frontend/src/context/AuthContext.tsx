@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { api, getApiBaseUrl, initApiConfig, isMockMode, setApiBaseUrl, setMockMode, setToken } from "../api/client";
+import { api, ApiError, getApiBaseUrl, initApiConfig, isMockMode, setApiBaseUrl, setMockMode, setToken } from "../api/client";
 import { getPref, removePref, setPref } from "../lib/storage";
 import type { Restaurant, Role, User } from "../types";
 
@@ -51,21 +51,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const cfg = await initApiConfig();
-      setApiBaseUrlState(cfg.baseUrl);
-      setMockModeState(cfg.useMocks);
-      if (cfg.token) {
-        try {
-          const me = await api.getMe();
-          setUser(me.user);
-          await applyRestaurants(me.restaurants);
-        } catch {
-          await setToken(null);
-          setUser(null);
-          setRestaurants([]);
+      try {
+        const cfg = await Promise.race([
+          initApiConfig(),
+          new Promise<{ baseUrl: string; token: string | null; useMocks: boolean }>((resolve) =>
+            setTimeout(
+              () => resolve({ baseUrl: getApiBaseUrl(), token: null, useMocks: false }),
+              2500,
+            ),
+          ),
+        ]);
+        setApiBaseUrlState(cfg.baseUrl);
+        setMockModeState(cfg.useMocks);
+        if (cfg.token) {
+          try {
+            const me = await api.getMe(4500);
+            setUser(me.user);
+            await applyRestaurants(me.restaurants);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 401) {
+              await setToken(null);
+            }
+            setUser(null);
+            setRestaurants([]);
+          }
         }
+      } finally {
+        setReady(true);
       }
-      setReady(true);
     })();
   }, []);
 

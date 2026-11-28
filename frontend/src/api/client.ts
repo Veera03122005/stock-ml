@@ -102,7 +102,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string> | undefined),
@@ -110,7 +110,22 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (memToken) {
     headers.Authorization = `Bearer ${memToken}`;
   }
-  const resp = await fetch(`${memBaseUrl}${path}`, { ...init, headers });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let resp: Response;
+  try {
+    resp = await fetch(`${memBaseUrl}${path}`, { ...init, headers, signal: ctrl.signal });
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.name === "AbortError"
+        ? "Request timed out checking server."
+        : err instanceof Error
+        ? err.message
+        : "Network error";
+    throw new ApiError(0, "NETWORK_ERROR", msg);
+  } finally {
+    clearTimeout(timer);
+  }
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     const err = data?.error || {};
@@ -187,11 +202,11 @@ export const api = {
     return request("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
   },
 
-  async getMe(): Promise<{ user: User; restaurants: Restaurant[] }> {
+  async getMe(timeoutMs = 5000): Promise<{ user: User; restaurants: Restaurant[] }> {
     if (memUseMocks) {
       return MOCK_USERS_BY_ROLE[mockRole];
     }
-    return request("/api/me");
+    return request("/api/me", {}, timeoutMs);
   },
 
   async updateMe(payload: { name?: string; current_password?: string; new_password?: string }): Promise<{ user: User }> {
