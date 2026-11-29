@@ -142,3 +142,11 @@ def check_db_health() -> bool:
         return True
     except Exception:
         return False
+
+
+def get_db_dialect() -> str:
+    """Return active SQLAlchemy dialect name ('sqlite' or 'postgresql')."""
+    try:
+        return str(engine.dialect.name)
+    except Exception:
+        return "unknown"

@@ -6,9 +6,12 @@ from flask import Flask, jsonify, send_from_directory
 from flask_cors import CORS
 
 from backend.auth.access import error_response
-from backend.config import BASE_DIR, Config, parse_cors_origins, validate_production_config
-from backend.db import SessionLocal, check_db_health, configure_db, init_db
+from backend.config import APP_VERSION, BASE_DIR, Config, parse_cors_origins, validate_production_config
+from backend.db import SessionLocal, check_db_health, configure_db, get_db_dialect, init_db
 from backend.llm.gemini import get_gemini_health_status
+from backend.ml.forecast import load_consumption_model
+from backend.ml.orders import load_order_z_policy
+from backend.ml.waste import load_waste_model
 from backend.models import User
 from backend.routes.auth import auth_bp
 from backend.routes.alerts import alerts_bp
@@ -86,13 +89,25 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/api/health")
     def health():
         db_ok = check_db_health()
+        cons_loaded = load_consumption_model() is not None
+        waste_loaded = load_waste_model() is not None
+        policy_path = Config.MODELS_DIR / "order_z_policy.json"
+        z_pol = load_order_z_policy() if policy_path.is_file() else {}
+        z_loaded = bool(policy_path.is_file() and z_pol.get("per_item_z"))
         status_code = 200 if db_ok else 503
         return (
             jsonify(
                 {
                     "status": "ok" if db_ok else "degraded",
                     "db": "ok" if db_ok else "error",
+                    "db_dialect": get_db_dialect(),
+                    "models": {
+                        "consumption": cons_loaded,
+                        "waste": waste_loaded,
+                        "order_z_policy": z_loaded,
+                    },
                     "gemini": get_gemini_health_status(),
+                    "version": APP_VERSION,
                 }
             ),
             status_code,

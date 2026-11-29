@@ -730,4 +730,54 @@ def test_gemini_fallback_logging_and_health_endpoint(client, monkeypatch, caplog
         assert out_ok["source"] == "gemini"
         h_ok = client.get("/api/health")
         assert h_ok.status_code == 200
-        assert h_ok.get_json()["gemini"] == "ok"
+        h_body = h_ok.get_json()
+        assert h_body["gemini"] == "ok"
+        assert h_body["db_dialect"] in ("sqlite", "postgresql")
+        assert h_body["models"] == {
+            "consumption": True,
+            "waste": True,
+            "order_z_policy": True,
+        }
+        assert h_body["version"]
+
+
+def test_render_readiness_health_503_and_apk_cors_origin(tmp_path, monkeypatch):
+    from backend.app import create_app
+    from backend.config import validate_production_config
+    from backend.db import SessionLocal, engine
+
+    monkeypatch.setenv("FLASK_ENV", "production")
+    monkeypatch.setenv("SECRET_KEY", "prod-strong-secret-key-at-least-32-bytes")
+    monkeypatch.setenv("JWT_SECRET", "prod-strong-jwt-secret-at-least-32-bytes")
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost,https://smartstock-ai.onrender.com")
+    monkeypatch.setenv("DEMO_OWNER_PASSWORD", "ProdOwner#2026Strong!")
+    monkeypatch.setenv("DEMO_MANAGER_PASSWORD", "ProdMgr#2026Strong!")
+    monkeypatch.setenv("DEMO_STAFF_PASSWORD", "ProdStaff#2026Strong!")
+    validate_production_config()
+
+    render_yaml = (Path(__file__).resolve().parent.parent / "render.yaml").read_text(encoding="utf-8")
+    assert "DEVICE_OFFLINE_MINUTES" in render_yaml
+    assert "PUBLIC_DEVICE_URL" in render_yaml
+    assert "init_db()" in render_yaml
+    assert "seed_demo" not in render_yaml
+
+    db_file = tmp_path / "prod_cors_health.db"
+    prod_app = create_app({"DATABASE_URL": f"sqlite:///{db_file.as_posix()}"})
+    try:
+        tc = prod_app.test_client()
+        ok_resp = tc.get("/api/health", headers={"Origin": "http://localhost"})
+        assert ok_resp.status_code == 200
+        assert ok_resp.headers.get("Access-Control-Allow-Origin") == "http://localhost"
+        body = ok_resp.get_json()
+        assert body["status"] == "ok"
+        assert body["db_dialect"] == "sqlite"
+        assert set(body["models"].keys()) == {"consumption", "waste", "order_z_policy"}
+
+        with patch("backend.app.check_db_health", return_value=False):
+            fail_resp = tc.get("/api/health")
+            assert fail_resp.status_code == 503
+            assert fail_resp.get_json()["status"] == "degraded"
+            assert fail_resp.get_json()["db"] == "error"
+    finally:
+        SessionLocal.remove()
+        engine.dispose()

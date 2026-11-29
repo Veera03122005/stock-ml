@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+APP_VERSION = "1.1.0"
 
 
 def _normalize_database_url(raw_url: str) -> str:
