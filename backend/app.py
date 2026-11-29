@@ -8,6 +8,7 @@ from flask_cors import CORS
 from backend.auth.access import error_response
 from backend.config import BASE_DIR, Config, parse_cors_origins, validate_production_config
 from backend.db import SessionLocal, check_db_health, configure_db, init_db
+from backend.llm.gemini import get_gemini_health_status
 from backend.models import User
 from backend.routes.auth import auth_bp
 from backend.routes.alerts import alerts_bp
@@ -91,6 +92,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 {
                     "status": "ok" if db_ok else "degraded",
                     "db": "ok" if db_ok else "error",
+                    "gemini": get_gemini_health_status(),
                 }
             ),
             status_code,

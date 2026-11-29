@@ -674,3 +674,60 @@ def test_seed_cloud_validation_and_confirmation(capsys):
     out = capsys.readouterr().out
     assert "SuperSecretPass" not in out
     assert "db.example.com" in out
+
+
+def test_gemini_fallback_logging_and_health_endpoint(client, monkeypatch, caplog):
+    import logging
+    from backend.llm.gemini import reset_gemini_status_cache
+
+    reset_gemini_status_cache()
+    caplog.set_level(logging.WARNING, logger="backend.llm.gemini")
+
+    ctx = {
+        "for_date": "2026-11-30",
+        "orders_to_place": [{"item_name": "Chicken", "unit": "kg", "order_qty": 30.0, "cover_days": 1}],
+        "rising_waste_items": [{"item_name": "Chicken", "unit": "kg", "predicted_waste": 1.5, "prep_less_qty": 1.5}],
+    }
+
+    # Missing key logs 'missing key' without leaking secrets and reports fallback:missing key on /api/health
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    out_missing = generate_advice(ctx, api_key="")
+    assert out_missing["source"] == "template"
+    assert "missing key" in caplog.text
+
+    h_missing = client.get("/api/health")
+    assert h_missing.status_code == 200
+    assert h_missing.get_json()["gemini"] == "fallback:missing key"
+
+    # Quota 429 exception logs 'quota' without exposing API key and /api/health reflects fallback:quota
+    caplog.clear()
+    reset_gemini_status_cache()
+    fake_secret = "AIzaSySecretKeyNeverPrintThisValue"
+    monkeypatch.setenv("GEMINI_API_KEY", fake_secret)
+    with patch(
+        "google.genai.Client",
+        side_effect=RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded"),
+    ):
+        out_quota = generate_advice(ctx)
+        assert out_quota["source"] == "template"
+    assert "quota" in caplog.text
+    assert fake_secret not in caplog.text
+
+    h_quota = client.get("/api/health")
+    assert h_quota.status_code == 200
+    assert h_quota.get_json()["gemini"] == "fallback:quota"
+    assert fake_secret not in h_quota.get_data(as_text=True)
+
+    # Valid mocked client reports ok on /api/health and gemini source
+    reset_gemini_status_cache()
+    fake_resp = SimpleNamespace(
+        text="- Order 30 kg Chicken.\n- Prep 1.5 kg less Chicken.\n- Steady weather.\n- Monitor closing stock."
+    )
+    with patch("google.genai.Client") as mock_client:
+        mock_client.return_value.models.get.return_value = SimpleNamespace(name="models/gemini-3-flash-preview")
+        mock_client.return_value.models.generate_content.return_value = fake_resp
+        out_ok = generate_advice(ctx)
+        assert out_ok["source"] == "gemini"
+        h_ok = client.get("/api/health")
+        assert h_ok.status_code == 200
+        assert h_ok.get_json()["gemini"] == "ok"

@@ -1,12 +1,17 @@
 """Gemini manager advice generator with strict no-cost JSON input and template fallback."""
 
+import hashlib
 import json
+import logging
 import os
 import re
+import time
 from typing import Any
 
 from backend.config import Config
 from backend.ml.units import format_qty, round_display_qty
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (
     "You advise a restaurant manager. Use only numbers from the JSON; include item names and units. "
@@ -16,6 +21,110 @@ SYSTEM_PROMPT = (
 
 ADVICE_LABEL = "AI advice (Gemini) — based on SmartStock's predictions"
 TEMPLATE_ADVICE_LABEL = "SmartStock advice"
+
+_PROBE_CACHE_TTL_SECONDS = 120.0
+_LAST_GEMINI_PROBE: dict[str, Any] = {
+    "signature": None,
+    "status": None,
+    "at": 0.0,
+}
+
+
+def reset_gemini_status_cache() -> None:
+    """Reset cached Gemini status (primarily for tests)."""
+    _LAST_GEMINI_PROBE["signature"] = None
+    _LAST_GEMINI_PROBE["status"] = None
+    _LAST_GEMINI_PROBE["at"] = 0.0
+
+
+def _status_signature(key: str, model_name: str) -> str:
+    key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12] if key else "none"
+    return f"{key_hash}:{model_name}"
+
+
+def _record_gemini_status(key: str, model_name: str, status: str) -> None:
+    _LAST_GEMINI_PROBE["signature"] = _status_signature(key, model_name)
+    _LAST_GEMINI_PROBE["status"] = status
+    _LAST_GEMINI_PROBE["at"] = time.monotonic()
+
+
+def classify_gemini_error(exc: Exception) -> str:
+    """Map an SDK/network exception to a concise, secret-free reason label."""
+    msg = str(exc).lower()
+    cls_name = type(exc).__name__
+    cls_lower = cls_name.lower()
+
+    if (
+        "429" in msg
+        or "resource_exhausted" in msg
+        or "quota" in msg
+        or "rate limit" in msg
+        or "too many requests" in msg
+    ):
+        return "quota"
+    if (
+        "401" in msg
+        or "403" in msg
+        or "api_key_invalid" in msg
+        or "api key not valid" in msg
+        or "unauthenticated" in msg
+        or "permission_denied" in msg
+        or "unauthorized" in msg
+        or "invalid api key" in msg
+    ):
+        return "auth error"
+    if (
+        "404" in msg
+        or "not_found" in msg
+        or "not found" in msg
+        or "is not supported" in msg
+        or "unknown model" in msg
+    ):
+        return "model not found"
+    if (
+        "timeout" in msg
+        or "timed out" in msg
+        or "deadline_exceeded" in msg
+        or "timeout" in cls_lower
+    ):
+        return "timeout"
+    return f"sdk error ({cls_name})"
+
+
+def get_gemini_health_status() -> str:
+    """Return 'ok' or 'fallback:<reason>' for /api/health without exposing secrets."""
+    key = (os.getenv("GEMINI_API_KEY") or Config.GEMINI_API_KEY or "").strip()
+    model_name = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-3-flash-preview").strip()
+    if not key:
+        return "fallback:missing key"
+    if not model_name:
+        return "fallback:model not found"
+
+    sig = _status_signature(key, model_name)
+    now = time.monotonic()
+    if (
+        _LAST_GEMINI_PROBE["signature"] == sig
+        and _LAST_GEMINI_PROBE["status"]
+        and (now - float(_LAST_GEMINI_PROBE["at"] or 0.0)) < _PROBE_CACHE_TTL_SECONDS
+    ):
+        return str(_LAST_GEMINI_PROBE["status"])
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(api_version="v1beta", timeout=10000),
+        )
+        client.models.get(model=model_name)
+        _record_gemini_status(key, model_name, "ok")
+        return "ok"
+    except Exception as exc:
+        reason = classify_gemini_error(exc)
+        status = f"fallback:{reason}"
+        _record_gemini_status(key, model_name, status)
+        return status
 
 
 def _sanitize_advice_data(obj: Any) -> Any:
@@ -231,7 +340,12 @@ def generate_advice(context: dict, api_key: str | None = None) -> dict:
     key = (api_key if api_key is not None else (os.getenv("GEMINI_API_KEY") or Config.GEMINI_API_KEY or "")).strip()
     model_name = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-3-flash-preview").strip()
 
-    if key and has_signal:
+    if not key:
+        logger.warning("Gemini insights fallback (model=%s): missing key", model_name)
+        _record_gemini_status(key, model_name, "fallback:missing key")
+    elif not has_signal:
+        logger.info("Gemini insights skipped (model=%s): insufficient signal, using template", model_name)
+    else:
         try:
             from google import genai
             from google.genai import types
@@ -252,6 +366,7 @@ def generate_advice(context: dict, api_key: str | None = None) -> dict:
             raw_text = (getattr(resp, "text", None) or "").strip()
             bullets = _parse_bullets(raw_text)
             if bullets:
+                _record_gemini_status(key, model_name, "ok")
                 formatted_text = "\n".join(f"- {b}" for b in bullets)
                 return {
                     "source": "gemini",
@@ -259,8 +374,12 @@ def generate_advice(context: dict, api_key: str | None = None) -> dict:
                     "bullets": bullets,
                     "label": ADVICE_LABEL,
                 }
-        except Exception:
-            pass
+            logger.warning("Gemini insights fallback (model=%s): empty response", model_name)
+            _record_gemini_status(key, model_name, "fallback:empty response")
+        except Exception as exc:
+            reason = classify_gemini_error(exc)
+            logger.warning("Gemini insights fallback (model=%s): %s", model_name, reason)
+            _record_gemini_status(key, model_name, f"fallback:{reason}")
 
     bullets = _template_bullets(safe_context)
     return {
