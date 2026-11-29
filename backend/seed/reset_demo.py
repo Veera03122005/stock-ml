@@ -81,7 +81,7 @@ def reset_demo_db() -> dict:
     db = SessionLocal()
     try:
         db.query(ScaleReading).filter(ScaleReading.restaurant_id.in_(demo_rids)).delete(synchronize_session=False)
-        for de in db.query(DailyEntry).filter(DailyEntry.restaurant_id.in_(demo_rids)).all():
+        for de in db.query(DailyEntry).filter(DailyEntry.restaurant_id.in_(demo_rids), (DailyEntry.opening_reading_id.isnot(None)) | (DailyEntry.closing_reading_id.isnot(None))).all():
             de.opening_reading_id = None
             de.closing_reading_id = None
         db.query(PurchaseOrder).filter(PurchaseOrder.restaurant_id.in_(demo_rids)).delete(synchronize_session=False)

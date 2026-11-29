@@ -37,6 +37,12 @@ def _make_engine(database_url: str | None = None):
         )
     return create_engine(
         url,
+        connect_args={
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+        },
         pool_pre_ping=True,
         pool_recycle=280,
         pool_size=5,

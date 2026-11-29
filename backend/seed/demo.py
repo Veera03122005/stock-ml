@@ -364,6 +364,7 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
         missing_count = 0
         spike_count = 0
         inserted_rows = 0
+        demo_entries_batch: list[DailyEntry] = []
 
         for item, spec in item_rows:
             cons_history: list[float] = []
@@ -469,7 +470,7 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
 
                 is_submitted = day_idx >= (DEMO_DAYS - SUBMITTED_TAIL_DAYS)
                 staff_user = demo_s1 if (day_idx % 2 == 0) else demo_s2
-                db.add(
+                demo_entries_batch.append(
                     DailyEntry(
                         restaurant_id=demo_rest.id,
                         item_id=item.id,
@@ -489,6 +490,8 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
                     )
                 )
                 inserted_rows += 1
+        db.bulk_save_objects(demo_entries_batch)
+        db.flush()
 
         # Create second demo restaurant: Demo Smart Kitchen (sensor-equipped)
         smart_rest = Restaurant(
@@ -575,13 +578,14 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
         )
         manual_item_id_to_name = {it.id: it.name for it, _ in item_rows}
         smart_items_by_name = {it.name: it for it, _ in smart_item_rows}
+        smart_entries_batch: list[DailyEntry] = []
         for src_e in manual_history:
             iname = manual_item_id_to_name.get(src_e.item_id)
             tgt_item = smart_items_by_name.get(iname or "")
             if not tgt_item:
                 continue
             src_flag = "scale" if tgt_item.unit == "kg" else "manual"
-            db.add(
+            smart_entries_batch.append(
                 DailyEntry(
                     restaurant_id=smart_rest.id,
                     item_id=tgt_item.id,
@@ -600,6 +604,7 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
                     approved_at=src_e.approved_at,
                 )
             )
+        db.bulk_save_objects(smart_entries_batch)
 
         # Create Test Owner B with one empty restaurant for isolation & cold-start demo
         owner_b = User(
