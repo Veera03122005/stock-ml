@@ -11,6 +11,9 @@ venv/
 .env.local
 frontend/.env
 frontend/.env.local
+frontend/.env.production
+frontend/.env.production.local
+!frontend/.env.production.example
 *.db
 *.sqlite
 *.sqlite3
@@ -25,3 +28,5 @@ frontend/dist/
 mobile/node_modules/
 mobile/android/app/build/
 mobile/android/.gradle/
+mobile/android/.cxx/
+*.apk

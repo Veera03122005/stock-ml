@@ -65,7 +65,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setMockModeState(cfg.useMocks);
         if (cfg.token) {
           try {
-            const me = await api.getMe(4500);
+            const me = await api.getMe(15000);
             setUser(me.user);
             await applyRestaurants(me.restaurants);
           } catch (err) {

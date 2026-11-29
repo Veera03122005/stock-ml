@@ -46,9 +46,41 @@ const KEY_TOKEN = "smartstock_jwt_token";
 const KEY_USE_MOCKS = "smartstock_use_mocks";
 const MOCKS_ENABLED = import.meta.env.VITE_ENABLE_MOCKS === "true";
 
+export const WAKE_UP_MESSAGE = "Server is waking up, this can take up to a minute";
+const COLD_START_SLOW_MS = 5000;
+const COLD_START_MAX_WAIT_MS = 90000;
+const COLD_START_BACKOFF_MS = [2000, 4000, 6000, 8000, 10000];
+
 let memBaseUrl = getDefaultApiBaseUrl();
 let memToken: string | null = null;
 let memUseMocks = false;
+let firstApiCallCompleted = false;
+let wakeActiveCount = 0;
+
+type WakeListener = (waking: boolean, message: string | null) => void;
+const wakeListeners = new Set<WakeListener>();
+
+export function subscribeWakeStatus(listener: WakeListener): () => void {
+  wakeListeners.add(listener);
+  listener(wakeActiveCount > 0, wakeActiveCount > 0 ? WAKE_UP_MESSAGE : null);
+  return () => {
+    wakeListeners.delete(listener);
+  };
+}
+
+function setWakeSignal(active: boolean): () => void {
+  if (!active) return () => {};
+  wakeActiveCount += 1;
+  for (const fn of wakeListeners) fn(true, WAKE_UP_MESSAGE);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    wakeActiveCount = Math.max(0, wakeActiveCount - 1);
+    const isWaking = wakeActiveCount > 0;
+    for (const fn of wakeListeners) fn(isWaking, isWaking ? WAKE_UP_MESSAGE : null);
+  };
+}
 
 export async function initApiConfig(): Promise<{ baseUrl: string; token: string | null; useMocks: boolean }> {
   const savedUrl = await getPref(KEY_BASE_URL);
@@ -104,7 +136,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function rawRequestOnce<T>(path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string> | undefined),
@@ -134,6 +170,57 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 2000
     throw new ApiError(resp.status, err.code || "HTTP_ERROR", err.message || `Request failed (${resp.status})`, err.details || {});
   }
   return data as T;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
+  const isAuthEntry = path === "/api/auth/login" || path === "/api/auth/register";
+  const allowWakeRetry = !firstApiCallCompleted || isAuthEntry;
+  if (!allowWakeRetry) {
+    return rawRequestOnce<T>(path, init, timeoutMs);
+  }
+
+  const deadline = Date.now() + COLD_START_MAX_WAIT_MS;
+  let releaseWake: (() => void) | null = null;
+  const triggerWake = () => {
+    if (!releaseWake) {
+      releaseWake = setWakeSignal(true);
+    }
+  };
+  const slowTimer = setTimeout(triggerWake, COLD_START_SLOW_MS);
+
+  try {
+    let attempt = 0;
+    while (true) {
+      const remaining = deadline - Date.now();
+      const attemptTimeout = Math.max(1500, Math.min(timeoutMs, remaining));
+      try {
+        const res = await rawRequestOnce<T>(path, init, attemptTimeout);
+        firstApiCallCompleted = true;
+        return res;
+      } catch (err) {
+        const apiErr = err instanceof ApiError ? err : new ApiError(0, "NETWORK_ERROR", "Network error");
+        const isRetryable = apiErr.status === 0 || apiErr.status >= 500;
+        if (!isRetryable) {
+          firstApiCallCompleted = true;
+          throw apiErr;
+        }
+        const left = deadline - Date.now();
+        if (left <= 1000) {
+          throw apiErr;
+        }
+        triggerWake();
+        const backoff = COLD_START_BACKOFF_MS[Math.min(attempt, COLD_START_BACKOFF_MS.length - 1)];
+        const waitMs = Math.min(backoff, Math.max(250, left - 500));
+        attempt += 1;
+        await sleepMs(waitMs);
+      }
+    }
+  } finally {
+    clearTimeout(slowTimer);
+    if (releaseWake) {
+      (releaseWake as () => void)();
+    }
+  }
 }
 
 function mockRoleFromEmail(email: string): Role {
