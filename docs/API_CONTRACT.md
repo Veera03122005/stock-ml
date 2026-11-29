@@ -1173,9 +1173,9 @@ Emails the weekly PDF when `SMTP_HOST`/`SMTP_USER`/`SMTP_PASSWORD`/`REPORT_FROM`
 - **Response `200 OK`:** `{"server_time": "2026-11-29T08:15:00Z"}`.
 
 ### Restaurant Device & Reading Management (JWT Auth)
-- `GET /api/restaurants/{rid}/devices` (`owner`, `manager`): lists devices (`token_hash` never returned) with computed `online` (`last_seen_at` within 2 min), `last_seen_at`, `fw_version`, `rssi`, `ip`, `queued_count`, `is_active`.
-- `POST /api/restaurants/{rid}/devices` (`owner`, sensor restaurant required): registers `{ "device_code": "SCALE-01", "name": "Prep Table Scale" }` → `201 {"device": {...}, "token": "<raw_token_shown_once>"}`.
+- `GET /api/restaurants/{rid}/devices` (`owner`, `manager`): lists devices (`token_hash` never returned) with computed `online` (`last_seen_at` within `DEVICE_OFFLINE_MINUTES`, default 30 min), `last_seen_at`, `fw_version`, `rssi`, `ip`, `queued_count`, `is_active`, plus `public_device_url` and `offline_minutes`.
+- `POST /api/restaurants/{rid}/devices` (`owner`, sensor restaurant required): registers `{ "device_code": "SCALE-01", "name": "Prep Table Scale" }` → `201 {"device": {...}, "token": "<raw_token_shown_once>", "public_device_url": "...", "secrets_h": "..."}`.
 - `PATCH /api/restaurants/{rid}/devices/{did}` (`owner`): updates `name` or `is_active` (revoke/reactivate).
-- `POST /api/restaurants/{rid}/devices/{did}/rotate-token` (`owner`): rotates token → `200 {"device": {...}, "token": "<new_raw_token_shown_once>"}`.
+- `POST /api/restaurants/{rid}/devices/{did}/rotate-token` (`owner`): rotates token → `200 {"device": {...}, "token": "<new_raw_token_shown_once>", "public_device_url": "...", "secrets_h": "..."}`.
 - `GET /api/restaurants/{rid}/scale-readings?date=YYYY-MM-DD&status=pending` (`owner`, `manager`, `staff`): lists readings filtered by `date` and optional `status`.
 - `POST /api/restaurants/{rid}/scale-readings/{reading_id}/dismiss` (`owner`, `manager`, `staff`): marks a `pending` reading `"dismissed"` (`409` if already `"used"`).

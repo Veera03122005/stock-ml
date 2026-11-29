@@ -7,6 +7,7 @@ import { EmptyState } from "../components/EmptyState";
 import { SkeletonCards } from "../components/Skeleton";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { formatScaleTime } from "../lib/format";
 import { useFirstEnter } from "../lib/motion";
 import type { Device } from "../types";
 
@@ -14,21 +15,32 @@ export function DevicesPage() {
   const { selectedRid, selectedRestaurant, user, apiBaseUrl } = useAuth();
   const { showToast } = useToast();
   const [devices, setDevices] = useState<Device[]>([]);
+  const [publicDeviceUrl, setPublicDeviceUrl] = useState<string>("");
   const [loading, setLoading] = useState(true);
-  const [deviceCode, setDeviceCode] = useState("SCALE-01");
-  const [deviceName, setDeviceName] = useState("Main Prep Scale");
+  const [deviceCode, setDeviceCode] = useState("");
+  const [deviceName, setDeviceName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createTick, setCreateTick] = useState(0);
   const [shakeTick, setShakeTick] = useState(0);
-  const [newToken, setNewToken] = useState<{ code: string; token: string } | null>(null);
+  const [newToken, setNewToken] = useState<{ did: number; code: string; token: string; secretsH?: string } | null>(null);
   const [busyDid, setBusyDid] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const enter = useFirstEnter(!loading);
 
   const isOwner = user?.role === "owner";
   const isSensor = selectedRestaurant?.entry_mode === "sensor";
+  const scaleTz = selectedRestaurant?.timezone || "Asia/Kolkata";
 
-  const load = async () => {
+  const safeFallbackUrl = () => {
+    const raw = (publicDeviceUrl || apiBaseUrl || "").trim().replace(/\/+$/, "");
+    if (!raw || raw.includes("localhost") || raw.includes("127.0.0.1")) {
+      return "http://192.168.1.100:5000";
+    }
+    return raw;
+  };
+
+  const load = async (preserveToken = false) => {
+    if (!preserveToken) setNewToken(null);
     if (!selectedRid || !isSensor) {
       setDevices([]);
       setLoading(false);
@@ -39,6 +51,7 @@ export function DevicesPage() {
     try {
       const res = await api.listDevices(selectedRid);
       setDevices(res.devices);
+      if (res.public_device_url) setPublicDeviceUrl(res.public_device_url);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Failed to load devices.");
     } finally {
@@ -47,7 +60,7 @@ export function DevicesPage() {
   };
 
   useEffect(() => {
-    void load();
+    void load(false);
   }, [selectedRid, isSensor]);
 
   if (!selectedRid) {
@@ -63,8 +76,9 @@ export function DevicesPage() {
     );
   }
 
-  const secretsSnippet = (token: string) =>
-    `#pragma once\n#define WIFI_SSID        "your-wifi"\n#define WIFI_PASS        "your-password"\n#define SMARTSTOCK_URL   "${apiBaseUrl}"\n#define DEVICE_TOKEN     "${token}"`;
+  const secretsSnippet = (token: string, customSnippet?: string) =>
+    customSnippet ||
+    `#pragma once\n#define WIFI_SSID        "your-wifi"\n#define WIFI_PASS        "your-password"\n#define SMARTSTOCK_URL   "${safeFallbackUrl()}"\n#define DEVICE_TOKEN     "${token}"`;
 
   const copyText = async (val: string, label: string) => {
     try {
@@ -85,10 +99,18 @@ export function DevicesPage() {
         device_code: deviceCode.trim().toUpperCase(),
         name: deviceName.trim(),
       });
-      setNewToken({ code: res.device.device_code, token: res.token });
+      if (res.public_device_url) setPublicDeviceUrl(res.public_device_url);
+      setNewToken({
+        did: res.device.id,
+        code: res.device.device_code,
+        token: res.token,
+        secretsH: res.secrets_h,
+      });
+      setDeviceCode("");
+      setDeviceName("");
       setCreateTick((k) => k + 1);
       showToast(`Registered ${res.device.device_code}`, "ok");
-      await load();
+      await load(true);
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : "Failed to register device.");
       setShakeTick((k) => k + 1);
@@ -106,9 +128,15 @@ export function DevicesPage() {
     setErr(null);
     try {
       const res = await api.rotateDeviceToken(selectedRid, d.id);
-      setNewToken({ code: res.device.device_code, token: res.token });
+      if (res.public_device_url) setPublicDeviceUrl(res.public_device_url);
+      setNewToken({
+        did: res.device.id,
+        code: res.device.device_code,
+        token: res.token,
+        secretsH: res.secrets_h,
+      });
       showToast(`New token issued for ${d.device_code}`, "ok");
-      await load();
+      await load(true);
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : "Token rotation failed.");
     } finally {
@@ -121,9 +149,13 @@ export function DevicesPage() {
     setBusyDid(d.id);
     setErr(null);
     try {
-      await api.patchDevice(selectedRid, d.id, { is_active: !d.is_active });
+      const nextActive = !d.is_active;
+      const res = await api.patchDevice(selectedRid, d.id, { is_active: nextActive });
+      if (!res.device.is_active && newToken?.did === d.id) {
+        setNewToken(null);
+      }
       showToast(`${d.device_code} ${d.is_active ? "revoked" : "reactivated"}`, "info");
-      await load();
+      await load(true);
     } catch (error) {
       setErr(error instanceof ApiError ? error.message : "Failed to update device.");
     } finally {
@@ -144,7 +176,7 @@ export function DevicesPage() {
         </div>
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={() => void load(false)}
           className="ss-btn ss-btn-secondary min-h-[36px] px-2.5 text-xs shrink-0"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -188,11 +220,12 @@ export function DevicesPage() {
           <div className="space-y-1">
             <div className="ss-label">include/secrets.h snippet</div>
             <pre className="whitespace-pre-wrap rounded-ctl bg-bg border border-line p-2.5 text-[11px] text-text font-mono overflow-x-auto">
-              {secretsSnippet(newToken.token)}
+              {secretsSnippet(newToken.token, newToken.secretsH)}
             </pre>
+            <p className="text-[11px] text-muted">ESP32 and laptop must be on the same Wi-Fi.</p>
             <button
               type="button"
-              onClick={() => void copyText(secretsSnippet(newToken.token), "secrets.h")}
+              onClick={() => void copyText(secretsSnippet(newToken.token, newToken.secretsH), "secrets.h")}
               className="ss-btn ss-btn-secondary min-h-[34px] px-2.5 text-xs"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -270,7 +303,7 @@ export function DevicesPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-1.5 text-[11px] text-muted">
-                <div>Last seen: {d.last_seen_at ? d.last_seen_at.slice(0, 19).replace("T", " ") : "Never"}</div>
+                <div>Last seen: {d.last_seen_at ? formatScaleTime(d.last_seen_at, scaleTz) : "Never"}</div>
                 <div>Firmware: {d.fw_version || "—"}</div>
                 <div>Wi-Fi RSSI: {d.rssi !== null ? `${d.rssi} dBm` : "—"}</div>
                 <div>Queue: {d.queued_count} · IP: {d.ip || "—"}</div>

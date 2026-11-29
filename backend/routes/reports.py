@@ -13,7 +13,7 @@ from backend.auth.access import (
     require_restaurant_access,
     require_role,
 )
-from backend.config import Config
+from backend.config import Config, get_device_offline_minutes
 from backend.models import AuditLog, DailyEntry, Device, Item, ScaleReading, User
 
 reports_bp = Blueprint("reports", __name__)
@@ -162,13 +162,14 @@ def report_summary(rid: int):
         )
         online_cnt = 0
         dev_list = []
+        offline_secs = get_device_offline_minutes() * 60
         for d in devs:
             seen = (
                 (d.last_seen_at if d.last_seen_at.tzinfo else d.last_seen_at.replace(tzinfo=timezone.utc))
                 if d.last_seen_at
                 else None
             )
-            is_on = bool(d.is_active and seen and (now_utc - seen).total_seconds() <= 120)
+            is_on = bool(d.is_active and seen and (now_utc - seen).total_seconds() <= offline_secs)
             if is_on:
                 online_cnt += 1
             dev_list.append(

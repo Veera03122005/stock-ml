@@ -315,3 +315,84 @@ def test_use_scale_reading_save_and_manual_override_plus_alerts_and_heartbeat(cl
 
     # Verify rate limit resets cleanly afterwards
     devices_mod._DEVICE_RATE_BUCKETS.clear()
+
+
+def test_secrets_h_snippet_never_contains_localhost(client, world, monkeypatch):
+    owner_h, rid, _, _, _, _ = _setup_sensor_world(client, world)
+
+    # 1) Default fallback (even if env has localhost or empty PUBLIC_DEVICE_URL) must never contain localhost / 127.0.0.1
+    monkeypatch.setenv("PUBLIC_DEVICE_URL", "http://localhost:5000")
+    reg1 = client.post(
+        f"/api/restaurants/{rid}/devices",
+        headers=owner_h,
+        json={"device_code": "SCALE-02", "name": "Sec Scale"},
+    )
+    assert reg1.status_code == 201
+    b1 = reg1.get_json()
+    assert "localhost" not in b1["public_device_url"].lower()
+    assert "127.0.0.1" not in b1["public_device_url"]
+    assert "localhost" not in b1["secrets_h"].lower()
+    assert "127.0.0.1" not in b1["secrets_h"]
+
+    # 2) Explicit PUBLIC_DEVICE_URL env var is honored cleanly
+    monkeypatch.setenv("PUBLIC_DEVICE_URL", "https://smartstock-ai.onrender.com")
+    lst = client.get(f"/api/restaurants/{rid}/devices", headers=owner_h)
+    assert lst.status_code == 200
+    assert lst.get_json()["public_device_url"] == "https://smartstock-ai.onrender.com"
+
+    rot = client.post(f"/api/restaurants/{rid}/devices/{b1['device']['id']}/rotate-token", headers=owner_h)
+    assert rot.status_code == 200
+    assert '#define SMARTSTOCK_URL   "https://smartstock-ai.onrender.com"' in rot.get_json()["secrets_h"]
+
+
+def test_device_offline_threshold_shared_between_devices_page_and_alert(client, world, monkeypatch):
+    owner_h, rid, did, _, _, _ = _setup_sensor_world(client, world)
+    monkeypatch.setenv("DEVICE_OFFLINE_MINUTES", "15")
+
+    daytime_utc = datetime.now(timezone.utc).replace(hour=8, minute=30, second=0, microsecond=0)  # 14:00 IST
+    monkeypatch.setattr(alerts_mod, "_now_utc", lambda: daytime_utc)
+
+    # 10 min ago (< 15 min) -> Devices page reports online=True, NO device_offline alert
+    db = SessionLocal()
+    try:
+        dev = db.query(Device).filter(Device.id == did).first()
+        dev.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        db.commit()
+    finally:
+        db.close()
+
+    devs_ok = client.get(f"/api/restaurants/{rid}/devices", headers=owner_h).get_json()
+    assert devs_ok["offline_minutes"] == 15
+    assert devs_ok["devices"][0]["online"] is True
+
+    # Sync last_seen_at to daytime_utc - 10 min for alert check too
+    db = SessionLocal()
+    try:
+        dev = db.query(Device).filter(Device.id == did).first()
+        dev.last_seen_at = daytime_utc - timedelta(minutes=10)
+        db.commit()
+    finally:
+        db.close()
+    al_ok = client.get(f"/api/restaurants/{rid}/alerts?date={daytime_utc.date().isoformat()}", headers=owner_h).get_json()["alerts"]
+    assert not any(a["type"] == "device_offline" for a in al_ok)
+
+    # 16 min ago (> 15 min, < 30 min!) -> proves BOTH use DEVICE_OFFLINE_MINUTES (15)
+    db = SessionLocal()
+    try:
+        dev = db.query(Device).filter(Device.id == did).first()
+        dev.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=16)
+        db.commit()
+    finally:
+        db.close()
+    devs_off = client.get(f"/api/restaurants/{rid}/devices", headers=owner_h).get_json()
+    assert devs_off["devices"][0]["online"] is False
+
+    db = SessionLocal()
+    try:
+        dev = db.query(Device).filter(Device.id == did).first()
+        dev.last_seen_at = daytime_utc - timedelta(minutes=16)
+        db.commit()
+    finally:
+        db.close()
+    al_off = client.get(f"/api/restaurants/{rid}/alerts?date={daytime_utc.date().isoformat()}", headers=owner_h).get_json()["alerts"]
+    assert any(a["type"] == "device_offline" and "15 minutes" in a["detail"] for a in al_off)

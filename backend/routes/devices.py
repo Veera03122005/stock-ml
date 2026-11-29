@@ -20,6 +20,7 @@ from backend.auth.access import (
     require_restaurant_access,
     require_role,
 )
+from backend.config import get_device_offline_minutes, get_public_device_url
 from backend.db import SessionLocal
 from backend.models import AuditLog, Device, Item, Restaurant, ScaleReading
 from backend.routes.alerts import invalidate_operational_caches
@@ -30,8 +31,17 @@ _DEVICE_RATE_BUCKETS: dict[int, deque[float]] = {}
 _DEVICE_RATE_LOCK = threading.Lock()
 DEVICE_RATE_LIMIT_MAX = 60
 DEVICE_RATE_LIMIT_WINDOW = 60  # seconds
-ONLINE_WINDOW_SECONDS = 120   # online = heartbeat in last 2 minutes
 MAX_WEIGHT_G = 10200.0
+
+
+def build_secrets_snippet(public_url: str, raw_token: str) -> str:
+    return (
+        "#pragma once\n"
+        '#define WIFI_SSID        "your-wifi"\n'
+        '#define WIFI_PASS        "your-password"\n'
+        f'#define SMARTSTOCK_URL   "{public_url}"\n'
+        f'#define DEVICE_TOKEN     "{raw_token}"'
+    )
 
 
 def hash_device_token(raw_token: str) -> str:
@@ -58,7 +68,7 @@ def _is_device_online(last_seen_at: datetime | None, now: datetime | None = None
     if not seen:
         return False
     ref = _to_utc_aware(now) or datetime.now(timezone.utc)
-    return (ref - seen).total_seconds() <= ONLINE_WINDOW_SECONDS
+    return (ref - seen).total_seconds() <= get_device_offline_minutes() * 60
 
 
 def serialize_device(dev: Device, now: datetime | None = None) -> dict:
@@ -438,7 +448,16 @@ def list_devices(rid: int):
         .all()
     )
     now = datetime.now(timezone.utc)
-    return jsonify({"devices": [serialize_device(d, now) for d in devs]}), 200
+    return (
+        jsonify(
+            {
+                "devices": [serialize_device(d, now) for d in devs],
+                "public_device_url": get_public_device_url(),
+                "offline_minutes": get_device_offline_minutes(),
+            }
+        ),
+        200,
+    )
 
 
 @devices_bp.post("/api/restaurants/<int:rid>/devices")
@@ -492,7 +511,18 @@ def create_device(rid: int):
     invalidate_operational_caches(g.db, rid)
     g.db.commit()
     g.db.refresh(dev)
-    return jsonify({"device": serialize_device(dev, now), "token": raw_token}), 201
+    public_url = get_public_device_url()
+    return (
+        jsonify(
+            {
+                "device": serialize_device(dev, now),
+                "token": raw_token,
+                "public_device_url": public_url,
+                "secrets_h": build_secrets_snippet(public_url, raw_token),
+            }
+        ),
+        201,
+    )
 
 
 @devices_bp.patch("/api/restaurants/<int:rid>/devices/<int:did>")
@@ -559,7 +589,18 @@ def rotate_device_token(rid: int, did: int):
     invalidate_operational_caches(g.db, rid)
     g.db.commit()
     g.db.refresh(dev)
-    return jsonify({"device": serialize_device(dev, now), "token": raw_token}), 200
+    public_url = get_public_device_url()
+    return (
+        jsonify(
+            {
+                "device": serialize_device(dev, now),
+                "token": raw_token,
+                "public_device_url": public_url,
+                "secrets_h": build_secrets_snippet(public_url, raw_token),
+            }
+        ),
+        200,
+    )
 
 
 @devices_bp.get("/api/restaurants/<int:rid>/scale-readings")

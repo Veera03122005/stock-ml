@@ -16,6 +16,7 @@ from backend.auth.access import (
     require_restaurant_access,
     require_role,
 )
+from backend.config import get_device_offline_minutes
 from backend.ml.forecast import predict_for_restaurant
 from backend.ml.units import format_qty
 from backend.models import (
@@ -462,7 +463,9 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
         except Exception:
             now_local = now_utc
 
-        # Sensor Rule 1: device_offline (>30 min without heartbeat between 08:00 and 23:00 local)
+        # Sensor Rule 1: device_offline (> DEVICE_OFFLINE_MINUTES without heartbeat between 08:00 and 23:00 local)
+        offline_mins = get_device_offline_minutes()
+        offline_secs = offline_mins * 60
         if target_date == now_local.date() and time(8, 0) <= now_local.time() <= time(23, 0):
             active_devs = (
                 db.query(Device)
@@ -476,7 +479,7 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                     if dev.last_seen_at
                     else None
                 )
-                if seen is None or (now_utc - seen).total_seconds() > 1800:
+                if seen is None or (now_utc - seen).total_seconds() > offline_secs:
                     alerts.append(
                         {
                             "key": f"device_offline:{dev.id}",
@@ -484,7 +487,7 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                             "severity": "medium",
                             "item_id": None,
                             "title": f"Scale offline: {dev.name} ({dev.device_code})",
-                            "detail": "No heartbeat received in over 30 minutes during kitchen hours (08:00–23:00).",
+                            "detail": f"No heartbeat received in over {offline_mins} minutes during kitchen hours (08:00–23:00).",
                             "action_hint": "Check scale power & Wi-Fi",
                             "target_route": "/devices",
                         }

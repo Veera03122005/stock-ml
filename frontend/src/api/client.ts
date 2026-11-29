@@ -531,11 +531,14 @@ export const api = {
     );
   },
 
-  async listDevices(rid: number): Promise<{ devices: Device[] }> {
+  async listDevices(rid: number): Promise<{ devices: Device[]; public_device_url?: string; offline_minutes?: number }> {
     return request(`/api/restaurants/${rid}/devices`);
   },
 
-  async createDevice(rid: number, payload: { device_code: string; name: string }): Promise<{ device: Device; token: string }> {
+  async createDevice(
+    rid: number,
+    payload: { device_code: string; name: string },
+  ): Promise<{ device: Device; token: string; public_device_url?: string; secrets_h?: string }> {
     return request(`/api/restaurants/${rid}/devices`, {
       method: "POST",
       body: JSON.stringify(payload),
@@ -549,7 +552,10 @@ export const api = {
     });
   },
 
-  async rotateDeviceToken(rid: number, did: number): Promise<{ device: Device; token: string }> {
+  async rotateDeviceToken(
+    rid: number,
+    did: number,
+  ): Promise<{ device: Device; token: string; public_device_url?: string; secrets_h?: string }> {
     return request(`/api/restaurants/${rid}/devices/${did}/rotate-token`, {
       method: "POST",
     });

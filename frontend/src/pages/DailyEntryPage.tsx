@@ -8,7 +8,7 @@ import { EmptyState } from "../components/EmptyState";
 import { SkeletonCards } from "../components/Skeleton";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
-import { formatQty } from "../lib/format";
+import { formatQty, formatScaleTime } from "../lib/format";
 import { useFirstEnter } from "../lib/motion";
 import type { DailyEntry, EntryWarning, ItemMeta, ScaleReading } from "../types";
 
@@ -187,12 +187,7 @@ export function DailyEntryPage() {
     }
   };
 
-  const formatReadingTime = (isoStr: string | null) => {
-    if (!isoStr) return "";
-    const dt = new Date(isoStr);
-    if (Number.isNaN(dt.getTime())) return "";
-    return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  };
+  const scaleTz = selectedRestaurant?.timezone || "Asia/Kolkata";
 
   const num = (v: string) => {
     const n = parseFloat(v);
@@ -454,7 +449,7 @@ export function DailyEntryPage() {
                               <Scale className="w-3.5 h-3.5 text-info shrink-0" />
                               <span className="truncate font-medium">
                                 Scale · {sr.field === "opening" ? "Opening" : "Closing"} {sr.weight_kg.toFixed(2)} kg ·{" "}
-                                {formatReadingTime(sr.measured_at || sr.received_at)} · {sr.device_code || "SCALE"}
+                                {formatScaleTime(sr.measured_at || sr.received_at, scaleTz)} · {sr.device_code || "SCALE"}
                               </span>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">

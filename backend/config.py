@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import socket
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -51,6 +52,8 @@ class Config:
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
     CALENDARIFIC_API_KEY: str = os.getenv("CALENDARIFIC_API_KEY", "")
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "*")
+    PUBLIC_DEVICE_URL: str = os.getenv("PUBLIC_DEVICE_URL", "")
+    DEVICE_OFFLINE_MINUTES: int = int(os.getenv("DEVICE_OFFLINE_MINUTES", "30"))
 
     MODELS_DIR: Path = BASE_DIR / "models_store"
     RESULTS_DIR: Path = BASE_DIR / "results"
@@ -82,6 +85,43 @@ def is_production_env() -> bool:
 def min_password_length() -> int:
     """Enforce 8+ character passwords in production, preserving 6+ in dev/test."""
     return 8 if is_production_env() else 6
+
+
+def get_device_offline_minutes() -> int:
+    """Single offline threshold (minutes) shared by Devices page and device_offline alert."""
+    raw = os.getenv("DEVICE_OFFLINE_MINUTES", str(Config.DEVICE_OFFLINE_MINUTES)).strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 30
+
+
+def detect_lan_ipv4() -> str:
+    """Return host LAN IPv4 address (never 127.0.0.1 / localhost)."""
+    candidates: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                candidates.append(ip)
+    except Exception:
+        pass
+    for prefix in ("192.168.", "10.", "172."):
+        for ip in candidates:
+            if ip.startswith(prefix):
+                return ip
+    if candidates:
+        return candidates[0]
+    return "192.168.1.100"
+
+
+def get_public_device_url() -> str:
+    """Return URL for ESP32 secrets.h (PUBLIC_DEVICE_URL env, else detected LAN IPv4; never localhost)."""
+    explicit = os.getenv("PUBLIC_DEVICE_URL", Config.PUBLIC_DEVICE_URL).strip().rstrip("/")
+    if explicit and "localhost" not in explicit.lower() and "127.0.0.1" not in explicit:
+        return explicit
+    port = int(os.getenv("PORT", str(Config.PORT)) or 5000)
+    return f"http://{detect_lan_ipv4()}:{port}"
 
 
 def parse_cors_origins(raw: str | None = None) -> str | list[str]:
