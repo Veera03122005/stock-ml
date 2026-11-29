@@ -3,6 +3,7 @@ import type {
   AlertsResponse,
   AuditLogItem,
   DailyEntry,
+  Device,
   EvaluationResponse,
   GeocodeCandidate,
   ImportCommitResponse,
@@ -19,6 +20,7 @@ import type {
   ReportSummaryResponse,
   Restaurant,
   Role,
+  ScaleReading,
   Supplier,
   User,
   WeeklyReportResponse,
@@ -312,7 +314,17 @@ export const api = {
   async saveEntries(
     rid: number,
     entryDate: string,
-    entries: Array<{ item_id: number; opening: number; delivered: number; closing: number; wasted: number }>
+    entries: Array<{
+      item_id: number;
+      opening: number;
+      delivered: number;
+      closing: number;
+      wasted: number;
+      opening_source?: "manual" | "scale";
+      opening_reading_id?: number | null;
+      closing_source?: "manual" | "scale";
+      closing_reading_id?: number | null;
+    }>
   ): Promise<{ entries: DailyEntry[]; warnings: Array<{ item_id: number; code: string; message: string }> }> {
     if (memUseMocks) {
       const saved: DailyEntry[] = entries.map((e, idx) => ({
@@ -517,5 +529,46 @@ export const api = {
       `/api/restaurants/${rid}/reports/weekly/email${weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : ""}`,
       { method: "POST" },
     );
+  },
+
+  async listDevices(rid: number): Promise<{ devices: Device[] }> {
+    return request(`/api/restaurants/${rid}/devices`);
+  },
+
+  async createDevice(rid: number, payload: { device_code: string; name: string }): Promise<{ device: Device; token: string }> {
+    return request(`/api/restaurants/${rid}/devices`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async patchDevice(rid: number, did: number, payload: { name?: string; is_active?: boolean }): Promise<{ device: Device }> {
+    return request(`/api/restaurants/${rid}/devices/${did}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async rotateDeviceToken(rid: number, did: number): Promise<{ device: Device; token: string }> {
+    return request(`/api/restaurants/${rid}/devices/${did}/rotate-token`, {
+      method: "POST",
+    });
+  },
+
+  async listScaleReadings(
+    rid: number,
+    params: { date?: string; status?: "pending" | "used" | "dismissed" } = {},
+  ): Promise<{ readings: ScaleReading[] }> {
+    const qs = new URLSearchParams();
+    if (params.date) qs.set("date", params.date);
+    if (params.status) qs.set("status", params.status);
+    const q = qs.toString();
+    return request(`/api/restaurants/${rid}/scale-readings${q ? `?${q}` : ""}`);
+  },
+
+  async dismissScaleReading(rid: number, readingId: number): Promise<{ reading: ScaleReading }> {
+    return request(`/api/restaurants/${rid}/scale-readings/${readingId}/dismiss`, {
+      method: "POST",
+    });
   },
 };

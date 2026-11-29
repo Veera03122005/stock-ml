@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import math
+import os
 import numpy as np
 
 from backend.auth.passwords import hash_password
@@ -15,6 +16,7 @@ from backend.models import (
     AlertDismissal,
     AuditLog,
     DailyEntry,
+    Device,
     EntryCorrection,
     ExternalCache,
     ImportJob,
@@ -25,9 +27,11 @@ from backend.models import (
     PurchaseOrder,
     Restaurant,
     RestaurantMember,
+    ScaleReading,
     Supplier,
     User,
 )
+from backend.routes.devices import generate_device_token, hash_device_token
 
 DEMO_START_DATE = date(2026, 5, 1)
 DEMO_DAYS = 200
@@ -160,7 +164,13 @@ def _purge_restaurant(db, restaurant_id: int) -> None:
         db.query(EntryCorrection).filter(EntryCorrection.entry_id.in_(entry_ids)).delete(
             synchronize_session=False
         )
+    db.query(ScaleReading).filter(ScaleReading.restaurant_id == restaurant_id).delete(
+        synchronize_session=False
+    )
     db.query(DailyEntry).filter(DailyEntry.restaurant_id == restaurant_id).delete(
+        synchronize_session=False
+    )
+    db.query(Device).filter(Device.restaurant_id == restaurant_id).delete(
         synchronize_session=False
     )
     db.query(Prediction).filter(Prediction.restaurant_id == restaurant_id).delete(
@@ -230,6 +240,19 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
                 ):
                     _purge_restaurant(db, rest.id)
                 db.delete(old_owner)
+        for orphan_email in (
+            Config.DEMO_MANAGER_EMAIL.lower(),
+            Config.DEMO_STAFF1_EMAIL.lower(),
+            Config.DEMO_STAFF2_EMAIL.lower(),
+            Config.DEMO_MANAGER2_EMAIL.lower(),
+            Config.DEMO_STAFF3_EMAIL.lower(),
+        ):
+            orphan = db.query(User).filter(User.email == orphan_email).first()
+            if orphan:
+                db.query(RestaurantMember).filter(RestaurantMember.user_id == orphan.id).delete(
+                    synchronize_session=False
+                )
+                db.delete(orphan)
         db.commit()
 
         # Geocode demo city
@@ -467,6 +490,117 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
                 )
                 inserted_rows += 1
 
+        # Create second demo restaurant: Demo Smart Kitchen (sensor-equipped)
+        smart_rest = Restaurant(
+            owner_id=demo_owner.id,
+            name="Demo Smart Kitchen",
+            city=Config.DEMO_CITY,
+            country_code=cc,
+            lat=lat,
+            lon=lon,
+            timezone=tz,
+            entry_mode="sensor",
+        )
+        db.add(smart_rest)
+        db.flush()
+
+        demo_mgr2 = User(
+            name="Smart Kitchen Manager",
+            email=Config.DEMO_MANAGER2_EMAIL.lower(),
+            password_hash=hash_password(Config.DEMO_MANAGER2_PASSWORD),
+            role="manager",
+            created_by=demo_owner.id,
+            is_active=True,
+        )
+        demo_s3 = User(
+            name="Smart Kitchen Staff",
+            email=Config.DEMO_STAFF3_EMAIL.lower(),
+            password_hash=hash_password(Config.DEMO_STAFF3_PASSWORD),
+            role="staff",
+            created_by=demo_owner.id,
+            is_active=True,
+        )
+        db.add_all([demo_mgr2, demo_s3])
+        db.flush()
+        db.add_all(
+            [
+                RestaurantMember(
+                    user_id=demo_mgr2.id,
+                    restaurant_id=smart_rest.id,
+                    role="manager",
+                    created_by=demo_owner.id,
+                ),
+                RestaurantMember(
+                    user_id=demo_s3.id,
+                    restaurant_id=smart_rest.id,
+                    role="staff",
+                    created_by=demo_owner.id,
+                ),
+            ]
+        )
+
+        smart_item_rows: list[tuple[Item, DemoItemSpec]] = []
+        for spec in DEMO_ITEMS:
+            it = Item(
+                restaurant_id=smart_rest.id,
+                name=spec.name,
+                unit=spec.unit,
+                shelf_life_days=spec.shelf_life_days,
+                delivery_gap_days=spec.delivery_gap_days,
+                cost_per_unit=spec.cost_per_unit,
+                is_active=True,
+            )
+            db.add(it)
+            smart_item_rows.append((it, spec))
+        db.flush()
+        ensure_demo_suppliers(db, smart_rest.id)
+
+        raw_scale_token = (os.getenv("DEMO_SCALE_TOKEN") or Config.DEMO_SCALE_TOKEN or "").strip() or generate_device_token()
+        db.add(
+            Device(
+                restaurant_id=smart_rest.id,
+                device_code="SCALE-01",
+                name="Main Prep Scale",
+                token_hash=hash_device_token(raw_scale_token),
+                is_active=True,
+                created_by=demo_owner.id,
+            )
+        )
+
+        # Mirror 200-day deterministic history onto Demo Smart Kitchen (scale source for kg items)
+        manual_history = (
+            db.query(DailyEntry)
+            .filter(DailyEntry.restaurant_id == demo_rest.id)
+            .all()
+        )
+        manual_item_id_to_name = {it.id: it.name for it, _ in item_rows}
+        smart_items_by_name = {it.name: it for it, _ in smart_item_rows}
+        for src_e in manual_history:
+            iname = manual_item_id_to_name.get(src_e.item_id)
+            tgt_item = smart_items_by_name.get(iname or "")
+            if not tgt_item:
+                continue
+            src_flag = "scale" if tgt_item.unit == "kg" else "manual"
+            db.add(
+                DailyEntry(
+                    restaurant_id=smart_rest.id,
+                    item_id=tgt_item.id,
+                    entry_date=src_e.entry_date,
+                    opening=src_e.opening,
+                    delivered=src_e.delivered,
+                    closing=src_e.closing,
+                    wasted=src_e.wasted,
+                    consumption=src_e.consumption,
+                    status=src_e.status,
+                    opening_source=src_flag,
+                    closing_source=src_flag,
+                    entered_by=demo_s3.id,
+                    entered_by_role="staff",
+                    approved_by=demo_mgr2.id if src_e.status == "approved" else None,
+                    approved_at=src_e.approved_at,
+                )
+            )
+
         # Create Test Owner B with one empty restaurant for isolation & cold-start demo
         owner_b = User(
             name="Test Owner B",
@@ -506,6 +640,7 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
         return {
             "skipped": False,
             "demo_restaurant_id": demo_rest.id,
+            "smart_restaurant_id": smart_rest.id,
             "owner_b_restaurant_id": rest_b.id,
             "total_slots": total_slots,
             "inserted_rows": inserted_rows,

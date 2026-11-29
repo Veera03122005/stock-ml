@@ -1109,3 +1109,73 @@ Returns JSON summary (or downloadable PDF when `format=pdf`) comparing `[week_st
 ### `POST /api/restaurants/{rid}/reports/weekly/email`
 Emails the weekly PDF when `SMTP_HOST`/`SMTP_USER`/`SMTP_PASSWORD`/`REPORT_FROM` are configured; returns `400` (`SMTP_NOT_CONFIGURED`) otherwise.
 - **Roles:** `owner` (`403` for `manager`, `staff`)
+
+---
+
+## 13. SmartScale IoT & Sensor Integration
+
+### Extensions to Existing Resources
+- **Restaurant (`GET/POST/PUT/PATCH /api/restaurants...`)**: includes `entry_mode` (`"manual"` | `"sensor"`, default `"manual"`). `PUT/PATCH /api/restaurants/{rid}` accepts `entry_mode` (Owner only).
+- **DailyEntry (`GET/POST /api/restaurants/{rid}/entries`, `PUT /api/entries/{eid}`)**:
+  - Includes `opening_source` (`"manual"` | `"scale"`), `closing_source` (`"manual"` | `"scale"`), `opening_reading_id`, `closing_reading_id`.
+  - `POST /api/restaurants/{rid}/entries` accepts optional `opening_source`, `opening_reading_id`, `closing_source`, `closing_reading_id` per item row. If a scale value differs from the pending/selected reading's `weight_kg` or no matching active reading is provided, the backend falls back cleanly to `"manual"`; otherwise the referenced reading becomes `"used"` with `used_entry_id`, `used_by`, `used_at`.
+- **Reports Summary (`GET /api/restaurants/{rid}/reports/summary`)**: when `restaurant.entry_mode == "sensor"`, includes `"sensor"` summary `{ "devices_total": 1, "devices_online": 1, "readings_today": 4, "scale_coverage_pct": 85.7, "devices": [...] }`.
+- **Alerts (`GET /api/restaurants/{rid}/alerts`)**: sensor restaurants additionally evaluate:
+  - `device_offline` (`medium`): active device without heartbeat for >30 min between `08:00` and `23:00` restaurant local time.
+  - `scale_manual_mismatch` (`low`): manual opening/closing value saved while a pending scale reading for the same item/field/date differs by >5%.
+  - `readings_not_used` (`low`): pending scale readings older than 6 hours.
+
+### Device Authentication (`X-Device-Token`)
+- All `/api/iot/*` routes authenticate via `X-Device-Token: <raw_token>`.
+- Token SHA-256 hash is matched against active `devices` (`is_active == true`); missing, invalid, or revoked tokens return `401 UNAUTHORIZED`.
+- Rate limited to `60 requests/min` per device (`429 RATE_LIMITED`).
+
+### `GET /api/iot/config`
+- **Auth:** `X-Device-Token`
+- **Response `200 OK`:**
+```json
+{
+  "device_code": "SCALE-01",
+  "restaurant": { "id": 2, "name": "Demo Smart Kitchen", "timezone": "Asia/Kolkata", "entry_mode": "sensor" },
+  "items": [ { "id": 9, "name": "Chicken" } ],
+  "server_time": "2026-11-29T08:15:00Z"
+}
+```
+*(Active `kg` items of the device's restaurant only; zero cost fields.)*
+
+### `POST /api/iot/readings`
+- **Auth:** `X-Device-Token`
+- **Request:**
+```json
+{
+  "client_reading_id": "SCALE-01-42",
+  "item_id": 9,
+  "field": "closing",
+  "weight_g": 1500.0,
+  "stable": true,
+  "measured_at": "2026-11-29T13:12:00Z"
+}
+```
+*(Also accepts `measured_at` as Unix epoch seconds/ms; `0`, null, >2 min future, or >36 h old falls back to `received_at`.)*
+- **Validation (`400`):** restaurant `entry_mode == "sensor"`, `item_id` active `kg` item of the device's restaurant, `field ∈ {"opening", "closing"}`, `stable == true`, `0 < weight_g <= 10200`.
+- **Response `201 Created`:** `{"reading": { ... }}` (`weight_kg = round(weight_g / 1000, 2)`).
+- **Idempotency (`200 OK`):** repeated `(device_id, client_reading_id)` returns `{"reading": { ... }, "duplicate": true}`.
+- **Side effects:** writes `audit_log` (`scale_reading_received`) and invalidates operational caches.
+
+### `POST /api/iot/readings/batch`
+- **Auth:** `X-Device-Token`
+- **Request:** `{"readings": [ ... ]}` (`<= 50` items; returns `400` if `> 50` or not a list).
+- **Response `200 OK`:** `{"results": [{"index": 0, "client_reading_id": "SCALE-01-42", "status": "created"|"duplicate"|"error", "reading": {...}, "duplicate": false, "error": "..."}]}`.
+
+### `POST /api/iot/heartbeat`
+- **Auth:** `X-Device-Token`
+- **Request:** `{"fw_version": "1.2.0", "rssi": -58, "ip": "192.168.1.44", "queued_count": 0}`
+- **Response `200 OK`:** `{"server_time": "2026-11-29T08:15:00Z"}`.
+
+### Restaurant Device & Reading Management (JWT Auth)
+- `GET /api/restaurants/{rid}/devices` (`owner`, `manager`): lists devices (`token_hash` never returned) with computed `online` (`last_seen_at` within 2 min), `last_seen_at`, `fw_version`, `rssi`, `ip`, `queued_count`, `is_active`.
+- `POST /api/restaurants/{rid}/devices` (`owner`, sensor restaurant required): registers `{ "device_code": "SCALE-01", "name": "Prep Table Scale" }` → `201 {"device": {...}, "token": "<raw_token_shown_once>"}`.
+- `PATCH /api/restaurants/{rid}/devices/{did}` (`owner`): updates `name` or `is_active` (revoke/reactivate).
+- `POST /api/restaurants/{rid}/devices/{did}/rotate-token` (`owner`): rotates token → `200 {"device": {...}, "token": "<new_raw_token_shown_once>"}`.
+- `GET /api/restaurants/{rid}/scale-readings?date=YYYY-MM-DD&status=pending` (`owner`, `manager`, `staff`): lists readings filtered by `date` and optional `status`.
+- `POST /api/restaurants/{rid}/scale-readings/{reading_id}/dismiss` (`owner`, `manager`, `staff`): marks a `pending` reading `"dismissed"` (`409` if already `"used"`).

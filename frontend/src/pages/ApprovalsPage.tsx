@@ -163,6 +163,9 @@ export function ApprovalsPage() {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="ss-card-title truncate">{e.item_name || `Item #${e.item_id}`}</span>
                       <Badge tone="warn">submitted</Badge>
+                      {(e.opening_source === "scale" || e.closing_source === "scale") && (
+                        <Badge tone="info">Scale</Badge>
+                      )}
                     </div>
                     <div className="text-xs text-muted">
                       {e.entry_date} · Used {e.consumption} {e.unit} · Waste {e.wasted} · Close {e.closing}
@@ -199,6 +202,9 @@ export function ApprovalsPage() {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="ss-card-title truncate">{e.item_name || `Item #${e.item_id}`}</span>
                       <Badge tone="ok">approved</Badge>
+                      {(e.opening_source === "scale" || e.closing_source === "scale") && (
+                        <Badge tone="info">Scale</Badge>
+                      )}
                     </div>
                     <div className="text-xs text-muted">
                       {e.entry_date} · Used {e.consumption} {e.unit} · Waste {e.wasted} · Close {e.closing}

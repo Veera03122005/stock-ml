@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import json
 from zoneinfo import ZoneInfo
 
@@ -18,7 +18,17 @@ from backend.auth.access import (
 )
 from backend.ml.forecast import predict_for_restaurant
 from backend.ml.units import format_qty
-from backend.models import AlertDismissal, AuditLog, DailyEntry, ExternalCache, Insight, Item, Prediction
+from backend.models import (
+    AlertDismissal,
+    AuditLog,
+    DailyEntry,
+    Device,
+    ExternalCache,
+    Insight,
+    Item,
+    Prediction,
+    ScaleReading,
+)
 
 alerts_bp = Blueprint("alerts", __name__)
 
@@ -58,11 +68,15 @@ def invalidate_operational_caches(db, restaurant_id: int) -> None:
     )
 
 
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _today_in_tz(tz_name: str) -> date:
     try:
-        return datetime.now(ZoneInfo(tz_name)).date()
+        return _now_utc().astimezone(ZoneInfo(tz_name)).date()
     except Exception:
-        return datetime.now(timezone.utc).date()
+        return _now_utc().date()
 
 
 def _db_fingerprint(db, rid: int) -> str:
@@ -83,8 +97,20 @@ def _db_fingerprint(db, rid: int) -> str:
         .scalar()
         or 0
     )
+    dev_count, max_seen = (
+        db.query(func.count(Device.id), func.max(Device.last_seen_at))
+        .filter(Device.restaurant_id == rid)
+        .first()
+    )
+    sr_count, max_sr = (
+        db.query(func.count(ScaleReading.id), func.max(ScaleReading.received_at))
+        .filter(ScaleReading.restaurant_id == rid)
+        .first()
+    )
     upd_s = max_upd.isoformat() if max_upd else "none"
-    return f"{entry_count}:{item_count}:{pred_count}:{upd_s}"
+    seen_s = max_seen.isoformat() if max_seen else "none"
+    sr_s = max_sr.isoformat() if max_sr else "none"
+    return f"{entry_count}:{item_count}:{pred_count}:{upd_s}:{dev_count}:{seen_s}:{sr_count}:{sr_s}"
 
 
 def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
@@ -428,6 +454,97 @@ def _evaluate_alerts(db, restaurant, target_date: date) -> list[dict]:
                         "target_route": "/predictions",
                     }
                 )
+
+    if getattr(restaurant, "entry_mode", "manual") == "sensor":
+        now_utc = _now_utc()
+        try:
+            now_local = now_utc.astimezone(ZoneInfo(restaurant.timezone))
+        except Exception:
+            now_local = now_utc
+
+        # Sensor Rule 1: device_offline (>30 min without heartbeat between 08:00 and 23:00 local)
+        if target_date == now_local.date() and time(8, 0) <= now_local.time() <= time(23, 0):
+            active_devs = (
+                db.query(Device)
+                .filter(Device.restaurant_id == rid, Device.is_active.is_(True))
+                .order_by(Device.id.asc())
+                .all()
+            )
+            for dev in active_devs:
+                seen = (
+                    (dev.last_seen_at if dev.last_seen_at.tzinfo else dev.last_seen_at.replace(tzinfo=timezone.utc))
+                    if dev.last_seen_at
+                    else None
+                )
+                if seen is None or (now_utc - seen).total_seconds() > 1800:
+                    alerts.append(
+                        {
+                            "key": f"device_offline:{dev.id}",
+                            "type": "device_offline",
+                            "severity": "medium",
+                            "item_id": None,
+                            "title": f"Scale offline: {dev.name} ({dev.device_code})",
+                            "detail": "No heartbeat received in over 30 minutes during kitchen hours (08:00–23:00).",
+                            "action_hint": "Check scale power & Wi-Fi",
+                            "target_route": "/devices",
+                        }
+                    )
+
+        # Sensor Rule 2 & 3: scale_manual_mismatch & readings_not_used
+        pending_readings = (
+            db.query(ScaleReading)
+            .filter(ScaleReading.restaurant_id == rid, ScaleReading.status == "pending")
+            .order_by(ScaleReading.received_at.desc(), ScaleReading.id.desc())
+            .all()
+        )
+        latest_pending_for_day: dict[tuple[int, str], ScaleReading] = {}
+        stale_unused_count = 0
+        items_by_id = {it.id: it for it in items}
+        for sr in pending_readings:
+            rec_aware = sr.received_at if sr.received_at.tzinfo else sr.received_at.replace(tzinfo=timezone.utc)
+            if (now_utc - rec_aware) > timedelta(hours=6):
+                stale_unused_count += 1
+            if sr.entry_date == target_date and (sr.item_id, sr.field) not in latest_pending_for_day:
+                latest_pending_for_day[(sr.item_id, sr.field)] = sr
+
+        for (sr_item_id, field), sr in latest_pending_for_day.items():
+            it_obj = items_by_id.get(sr_item_id)
+            t_entry = by_item_date.get((sr_item_id, target_date))
+            if not it_obj or not t_entry:
+                continue
+            src = getattr(t_entry, f"{field}_source", "manual")
+            manual_val = float(getattr(t_entry, field))
+            scale_kg = float(sr.weight_kg)
+            if src == "manual" and scale_kg > 0 and abs(manual_val - scale_kg) / scale_kg > 0.05:
+                alerts.append(
+                    {
+                        "key": f"scale_manual_mismatch:{it_obj.id}:{field}",
+                        "type": "scale_manual_mismatch",
+                        "severity": "low",
+                        "item_id": it_obj.id,
+                        "title": f"Scale vs manual mismatch on {it_obj.name}",
+                        "detail": (
+                            f"Manual {field} ({manual_val:.2f} kg) differs >5% from pending scale reading "
+                            f"({scale_kg:.2f} kg) — check which is right."
+                        ),
+                        "action_hint": "Verify entry vs scale reading",
+                        "target_route": "/entry",
+                    }
+                )
+
+        if stale_unused_count > 0:
+            alerts.append(
+                {
+                    "key": "readings_not_used",
+                    "type": "readings_not_used",
+                    "severity": "low",
+                    "item_id": None,
+                    "title": f"{stale_unused_count} unused scale reading{'s' if stale_unused_count != 1 else ''}",
+                    "detail": f"{stale_unused_count} pending scale reading{'s are' if stale_unused_count != 1 else ' is'} older than 6 hours.",
+                    "action_hint": "Review pending scale readings on Daily Entry",
+                    "target_route": "/entry",
+                }
+            )
 
     alerts.sort(key=lambda a: (SEVERITY_ORDER.get(a["severity"], 9), a["key"]))
     return alerts

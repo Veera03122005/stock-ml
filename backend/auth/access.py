@@ -72,6 +72,7 @@ def serialize_restaurant(restaurant: Restaurant) -> dict[str, Any]:
         "lat": restaurant.lat,
         "lon": restaurant.lon,
         "timezone": restaurant.timezone,
+        "entry_mode": getattr(restaurant, "entry_mode", "manual"),
         "created_at": created_at,
     }
 

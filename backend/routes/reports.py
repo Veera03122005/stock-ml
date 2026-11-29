@@ -14,7 +14,7 @@ from backend.auth.access import (
     require_role,
 )
 from backend.config import Config
-from backend.models import AuditLog, DailyEntry, Item, User
+from backend.models import AuditLog, DailyEntry, Device, Item, ScaleReading, User
 
 reports_bp = Blueprint("reports", __name__)
 
@@ -152,6 +152,66 @@ def report_summary(rid: int):
         "by_item": list(by_item_map.values()),
         "daily_trend": list(daily_map.values()),
     }
+    if getattr(g.restaurant, "entry_mode", "manual") == "sensor":
+        now_utc = datetime.now(timezone.utc)
+        devs = (
+            g.db.query(Device)
+            .filter(Device.restaurant_id == rid)
+            .order_by(Device.id.asc())
+            .all()
+        )
+        online_cnt = 0
+        dev_list = []
+        for d in devs:
+            seen = (
+                (d.last_seen_at if d.last_seen_at.tzinfo else d.last_seen_at.replace(tzinfo=timezone.utc))
+                if d.last_seen_at
+                else None
+            )
+            is_on = bool(d.is_active and seen and (now_utc - seen).total_seconds() <= 120)
+            if is_on:
+                online_cnt += 1
+            dev_list.append(
+                {
+                    "id": d.id,
+                    "device_code": d.device_code,
+                    "name": d.name,
+                    "is_active": d.is_active,
+                    "online": is_on,
+                    "last_seen_at": seen.isoformat().replace("+00:00", "Z") if seen else None,
+                }
+            )
+        readings_today = (
+            g.db.query(ScaleReading)
+            .filter(ScaleReading.restaurant_id == rid, ScaleReading.entry_date == today_tz)
+            .count()
+        )
+        week_start = today_tz - timedelta(days=6)
+        kg_entries = (
+            g.db.query(DailyEntry)
+            .join(Item, Item.id == DailyEntry.item_id)
+            .filter(
+                DailyEntry.restaurant_id == rid,
+                Item.unit == "kg",
+                DailyEntry.entry_date >= week_start,
+                DailyEntry.entry_date <= today_tz,
+            )
+            .all()
+        )
+        total_slots = 2 * len(kg_entries)
+        scale_slots = sum(
+            (1 if getattr(e, "opening_source", "manual") == "scale" else 0)
+            + (1 if getattr(e, "closing_source", "manual") == "scale" else 0)
+            for e in kg_entries
+        )
+        coverage_pct = round((scale_slots / total_slots) * 100.0, 1) if total_slots > 0 else 0.0
+        payload["sensor"] = {
+            "devices_total": len(devs),
+            "devices_online": online_cnt,
+            "readings_today": readings_today,
+            "scale_coverage_pct": coverage_pct,
+            "devices": dev_list,
+        }
     return jsonify(redact_costs(payload, g.current_user.role)), 200
 
 
@@ -185,6 +245,16 @@ def _format_audit_label(action: str, detail: dict) -> str:
     if action == "item_created":
         name = detail.get("name")
         return f"Item added{f': {name}' if name else ''}"
+    if action == "scale_reading_received":
+        item_name = detail.get("item_name") or "item"
+        field = detail.get("field") or "stock"
+        wkg = detail.get("weight_kg")
+        dev = detail.get("device_code")
+        return f"Scale {field} received: {item_name} ({wkg} kg){f' · {dev}' if dev else ''}"
+    if action in ("device_created", "device_updated", "device_token_rotated"):
+        code = detail.get("device_code") or "device"
+        verb = "registered" if action == "device_created" else ("token rotated" if action == "device_token_rotated" else "updated")
+        return f"Scale {code} {verb}"
     return action.replace("_", " ").capitalize()
 
 

@@ -13,6 +13,7 @@ import {
   Menu,
   Moon,
   Package,
+  Scale,
   ShoppingCart,
   Sparkles,
   Store,
@@ -45,6 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/orders", label: "Order List", icon: <ShoppingCart className="w-4 h-4" />, roles: ["owner", "manager"], bottom: true },
   { to: "/alerts", label: "Alerts", icon: <Bell className="w-4 h-4" />, roles: ["owner", "manager"] },
   { to: "/items", label: "Items", icon: <Package className="w-4 h-4" />, roles: ["owner"] },
+  { to: "/devices", label: "Devices", icon: <Scale className="w-4 h-4" />, roles: ["owner", "manager"] },
   { to: "/people", label: "People", icon: <Users className="w-4 h-4" />, roles: ["owner", "manager"] },
   { to: "/restaurants", label: "Restaurants", icon: <Store className="w-4 h-4" />, roles: ["owner"] },
   { to: "/history", label: "History", icon: <History className="w-4 h-4" />, roles: ["manager"] },
@@ -91,7 +93,11 @@ export function AppShell() {
 
   if (!user) return null;
 
-  const allowedNav = NAV_ITEMS.filter((item) => item.roles.includes(user.role)).map((item) => {
+  const allowedNav = NAV_ITEMS.filter((item) => {
+    if (!item.roles.includes(user.role)) return false;
+    if (item.to === "/devices" && selectedRestaurant?.entry_mode !== "sensor") return false;
+    return true;
+  }).map((item) => {
     if (item.to === "/people" && user.role === "manager") {
       return { ...item, label: "Staff" };
     }

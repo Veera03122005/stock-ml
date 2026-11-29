@@ -19,6 +19,7 @@ from backend.models import (
     Item,
     Restaurant,
     RestaurantMember,
+    ScaleReading,
 )
 from backend.routes.alerts import invalidate_operational_caches
 
@@ -55,6 +56,10 @@ def _serialize_entry(entry: DailyEntry, item: Item | None = None) -> dict:
         "wasted": entry.wasted,
         "consumption": entry.consumption,
         "status": entry.status,
+        "opening_source": getattr(entry, "opening_source", "manual"),
+        "closing_source": getattr(entry, "closing_source", "manual"),
+        "opening_reading_id": getattr(entry, "opening_reading_id", None),
+        "closing_reading_id": getattr(entry, "closing_reading_id", None),
         "entered_by": entry.entered_by,
         "entered_by_role": entry.entered_by_role,
         "approved_by": entry.approved_by,
@@ -198,7 +203,33 @@ def bulk_save_entries(rid: int):
     }
 
     saved_entries: list[tuple[DailyEntry, Item]] = []
+    readings_to_mark_used: list[tuple[DailyEntry, ScaleReading]] = []
     warnings: list[dict] = []
+    is_sensor_rest = getattr(g.restaurant, "entry_mode", "manual") == "sensor"
+
+    def _resolve_scale_source(field_name: str, field_val: float, raw_src, raw_rid, item_obj: Item):
+        if not is_sensor_rest or item_obj.unit != "kg":
+            return "manual", None, None
+        if str(raw_src or "manual").strip().lower() != "scale" or raw_rid is None:
+            return "manual", None, None
+        try:
+            sr_id = int(raw_rid)
+        except (TypeError, ValueError):
+            return "manual", None, None
+        sr = (
+            g.db.query(ScaleReading)
+            .filter(
+                ScaleReading.id == sr_id,
+                ScaleReading.restaurant_id == rid,
+                ScaleReading.item_id == item_obj.id,
+                ScaleReading.field == field_name,
+                ScaleReading.status != "dismissed",
+            )
+            .first()
+        )
+        if not sr or abs(field_val - float(sr.weight_kg)) > 1e-4:
+            return "manual", None, None
+        return "scale", sr.id, sr
 
     for row in items_payload:
         try:
@@ -233,6 +264,13 @@ def bulk_save_entries(rid: int):
                 400,
                 {"item_id": item_id, "consumption": consumption},
             )
+
+        open_src, open_rid, open_sr = _resolve_scale_source(
+            "opening", opening, row.get("opening_source"), row.get("opening_reading_id"), item
+        )
+        close_src, close_rid, close_sr = _resolve_scale_source(
+            "closing", closing, row.get("closing_source"), row.get("closing_reading_id"), item
+        )
 
         y_close = _yesterday_closing(g.db, rid, item_id, entry_date)
         if y_close is not None and y_close > 0 and abs(opening - y_close) / y_close > 0.05:
@@ -275,8 +313,16 @@ def bulk_save_entries(rid: int):
             existing.closing = closing
             existing.wasted = wasted
             existing.consumption = consumption
+            existing.opening_source = open_src
+            existing.closing_source = close_src
+            existing.opening_reading_id = open_rid
+            existing.closing_reading_id = close_rid
             existing.updated_at = datetime.now(timezone.utc)
             saved_entries.append((existing, item))
+            if open_sr:
+                readings_to_mark_used.append((existing, open_sr))
+            if close_sr:
+                readings_to_mark_used.append((existing, close_sr))
         else:
             entry = DailyEntry(
                 restaurant_id=rid,
@@ -290,13 +336,26 @@ def bulk_save_entries(rid: int):
                 status="submitted",
                 entered_by=user.id,
                 entered_by_role=user.role,
+                opening_source=open_src,
+                closing_source=close_src,
+                opening_reading_id=open_rid,
+                closing_reading_id=close_rid,
             )
             g.db.add(entry)
             saved_entries.append((entry, item))
+            if open_sr:
+                readings_to_mark_used.append((entry, open_sr))
+            if close_sr:
+                readings_to_mark_used.append((entry, close_sr))
 
     if saved_entries:
         g.db.flush()
         now = datetime.now(timezone.utc)
+        for target_entry, sr_obj in readings_to_mark_used:
+            sr_obj.status = "used"
+            sr_obj.used_entry_id = target_entry.id
+            sr_obj.used_by = user.id
+            sr_obj.used_at = now
         g.db.add(
             AuditLog(
                 user_id=user.id,

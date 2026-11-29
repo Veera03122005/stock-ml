@@ -126,8 +126,11 @@ def create_restaurant():
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
     city = (data.get("city") or "").strip()
+    entry_mode = (data.get("entry_mode") or "manual").strip().lower()
     if not name or not city:
         return error_response("VALIDATION_ERROR", "Name and city are required.", 400)
+    if entry_mode not in ("manual", "sensor"):
+        return error_response("VALIDATION_ERROR", "entry_mode must be 'manual' or 'sensor'.", 400)
 
     has_coords = (
         data.get("lat") is not None
@@ -169,6 +172,7 @@ def create_restaurant():
         lat=lat,
         lon=lon,
         timezone=tz,
+        entry_mode=entry_mode,
     )
     g.db.add(restaurant)
     g.db.flush()
@@ -193,7 +197,7 @@ def get_restaurant(rid: int):
     return jsonify({"restaurant": serialize_restaurant(g.restaurant)}), 200
 
 
-@restaurants_bp.put("/api/restaurants/<int:rid>")
+@restaurants_bp.route("/api/restaurants/<int:rid>", methods=["PUT", "PATCH"])
 @require_role("owner")
 @require_restaurant_access("rid")
 def update_restaurant(rid: int):
@@ -215,6 +219,11 @@ def update_restaurant(rid: int):
         r.lon = float(data["lon"])
     if "timezone" in data and (data["timezone"] or "").strip():
         r.timezone = data["timezone"].strip()
+    if "entry_mode" in data:
+        mode = str(data["entry_mode"] or "").strip().lower()
+        if mode not in ("manual", "sensor"):
+            return error_response("VALIDATION_ERROR", "entry_mode must be 'manual' or 'sensor'.", 400)
+        r.entry_mode = mode
 
     _log_audit(
         g.db,
@@ -223,7 +232,7 @@ def update_restaurant(rid: int):
         "restaurant_updated",
         "restaurants",
         r.id,
-        {"name": r.name, "city": r.city},
+        {"name": r.name, "city": r.city, "entry_mode": r.entry_mode},
     )
     g.db.commit()
     g.db.refresh(r)

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { BarChart3, FileText } from "lucide-react";
+import { BarChart3, FileText, Scale } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { api, ApiError } from "../api/client";
+import { Badge } from "../components/Badge";
 import { CountUp } from "../components/CountUp";
 import { EmptyState } from "../components/EmptyState";
 import { SkeletonCards, SkeletonMetricGrid } from "../components/Skeleton";
@@ -96,6 +97,34 @@ export function OverviewPage() {
       {err && <div className="text-xs text-bad bg-bad-bg border border-bad/25 rounded-ctl p-3">{err}</div>}
 
       <TodayPrepCard rid={selectedRid} />
+
+      {selectedRestaurant?.entry_mode === "sensor" && summary?.sensor && (
+        <div className="ss-card border-info/30 bg-info-bg/35 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="ss-card-title text-info flex items-center gap-1.5">
+              <Scale className="w-4 h-4 shrink-0" />
+              <span>SmartScale Sensor Status</span>
+            </div>
+            <Badge tone={summary.sensor.devices_online > 0 ? "ok" : "warn"}>
+              {summary.sensor.devices_online}/{summary.sensor.devices_total} online
+            </Badge>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-ctl bg-card border border-line p-2.5">
+              <div className="ss-label text-[11px]">Readings today</div>
+              <div className="text-base font-semibold tabular-nums text-text mt-0.5">
+                {summary.sensor.readings_today}
+              </div>
+            </div>
+            <div className="rounded-ctl bg-card border border-line p-2.5">
+              <div className="ss-label text-[11px]">Scale kg entries (7d)</div>
+              <div className="text-base font-semibold tabular-nums text-brand mt-0.5">
+                {summary.sensor.scale_coverage_pct}%
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="space-y-3">

@@ -527,6 +527,7 @@ def test_reset_demo_db_purges_non_seed_users_and_restaurants(app):
 
     summary = reset_demo_db()
     assert summary["pending_approvals"] == 16
+    assert summary["smart_pending_approvals"] == 16
     assert summary["today_entries"] == 0
     emails = {u["email"] for u in summary["remaining_users"]}
     assert "rogue.owner@example.com" not in emails
@@ -535,13 +536,15 @@ def test_reset_demo_db_purges_non_seed_users_and_restaurants(app):
         "demo.manager@smartstock.app",
         "demo.staff1@smartstock.app",
         "demo.staff2@smartstock.app",
+        "demo.manager2@smartstock.app",
+        "demo.staff3@smartstock.app",
         "owner.b@smartstock.app",
     }
 
     db_check = SessionLocal()
     try:
         rest_names = {r.name for r in db_check.query(Restaurant).all()}
-        assert rest_names == {"Demo Non-Veg Kitchen", "Owner B Empty Kitchen"}
+        assert rest_names == {"Demo Non-Veg Kitchen", "Demo Smart Kitchen", "Owner B Empty Kitchen"}
     finally:
         db_check.close()
 

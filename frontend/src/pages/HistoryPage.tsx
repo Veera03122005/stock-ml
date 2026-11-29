@@ -92,6 +92,9 @@ export function HistoryPage() {
                     <div>
                       <span className="font-semibold text-text">{e.item_name || e.item_id}</span> ·{" "}
                       <span className="text-muted">{e.entry_date}</span>
+                      {(e.opening_source === "scale" || e.closing_source === "scale") && (
+                        <Badge tone="info" className="ml-1.5">Scale</Badge>
+                      )}
                       <div className="text-[11px] text-muted">
                         Used {e.consumption} · Waste {e.wasted}
                       </div>

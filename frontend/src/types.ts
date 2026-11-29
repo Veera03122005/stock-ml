@@ -19,7 +19,45 @@ export interface Restaurant {
   lat: number;
   lon: number;
   timezone: string;
+  entry_mode?: "manual" | "sensor";
   created_at?: string;
+}
+
+export interface Device {
+  id: number;
+  restaurant_id: number;
+  device_code: string;
+  name: string;
+  is_active: boolean;
+  online: boolean;
+  last_seen_at: string | null;
+  fw_version: string | null;
+  rssi: number | null;
+  ip: string | null;
+  queued_count: number;
+  created_at: string | null;
+}
+
+export interface ScaleReading {
+  id: number;
+  restaurant_id: number;
+  device_id: number;
+  device_code: string | null;
+  item_id: number;
+  item_name: string | null;
+  unit: string | null;
+  field: "opening" | "closing";
+  weight_g: number;
+  weight_kg: number;
+  stable: boolean;
+  client_reading_id: string;
+  measured_at: string | null;
+  received_at: string | null;
+  entry_date: string;
+  status: "pending" | "used" | "dismissed";
+  used_entry_id: number | null;
+  used_by: number | null;
+  used_at: string | null;
 }
 
 export interface GeocodeCandidate {
@@ -57,6 +95,10 @@ export interface DailyEntry {
   wasted: number;
   consumption: number;
   status: "submitted" | "approved";
+  opening_source?: "manual" | "scale";
+  closing_source?: "manual" | "scale";
+  opening_reading_id?: number | null;
+  closing_reading_id?: number | null;
   entered_by: number;
   entered_by_role: Role;
   approved_by?: number | null;
@@ -172,6 +214,20 @@ export interface ReportSummaryResponse {
     food_cost?: number;
     waste_cost?: number;
   }>;
+  sensor?: {
+    devices_total: number;
+    devices_online: number;
+    readings_today: number;
+    scale_coverage_pct: number;
+    devices: Array<{
+      id: number;
+      device_code: string;
+      name: string;
+      is_active: boolean;
+      online: boolean;
+      last_seen_at: string | null;
+    }>;
+  };
 }
 
 export interface AuditLogItem {

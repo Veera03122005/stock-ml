@@ -139,9 +139,12 @@ export function MyEntriesPage() {
                 className={`ss-card space-y-1.5 ${enter.cardClass}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="ss-card-title truncate">
-                    {e.item_name || `Item #${e.item_id}`}
-                    <span className="ml-2 ss-unit">{e.entry_date}</span>
+                  <div className="ss-card-title truncate flex items-center gap-1.5 flex-wrap">
+                    <span>{e.item_name || `Item #${e.item_id}`}</span>
+                    <span className="ss-unit">{e.entry_date}</span>
+                    {(e.opening_source === "scale" || e.closing_source === "scale") && (
+                      <Badge tone="info">Scale</Badge>
+                    )}
                   </div>
                   <Badge tone={e.status === "approved" ? "ok" : "warn"}>{e.status}</Badge>
                 </div>

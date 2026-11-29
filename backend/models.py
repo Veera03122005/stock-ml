@@ -66,8 +66,17 @@ class Restaurant(Base):
     lat: Mapped[float] = mapped_column(Float, nullable=False)
     lon: Mapped[float] = mapped_column(Float, nullable=False)
     timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    entry_mode: Mapped[str] = mapped_column(
+        String(16), default="manual", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "entry_mode IN ('manual', 'sensor')", name="ck_restaurants_entry_mode"
+        ),
     )
 
     owner: Mapped["User"] = relationship(
@@ -180,6 +189,14 @@ class DailyEntry(Base):
     approved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    opening_source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="manual"
+    )
+    closing_source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="manual"
+    )
+    opening_reading_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    closing_reading_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
     )
@@ -200,6 +217,12 @@ class DailyEntry(Base):
         CheckConstraint(
             "entered_by_role IN ('owner', 'manager', 'staff')",
             name="ck_daily_entries_role",
+        ),
+        CheckConstraint(
+            "opening_source IN ('manual', 'scale')", name="ck_daily_entries_open_src"
+        ),
+        CheckConstraint(
+            "closing_source IN ('manual', 'scale')", name="ck_daily_entries_close_src"
         ),
     )
 
@@ -405,5 +428,82 @@ class AlertDismissal(Base):
             "alert_key",
             "dismissed_for_date",
             name="uq_alert_dismissals_user_rest_key_date",
+        ),
+    )
+
+
+class Device(Base):
+    __tablename__ = "devices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    restaurant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("restaurants.id"), nullable=False, index=True
+    )
+    device_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    fw_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rssi: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    queued_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("restaurant_id", "device_code", name="uq_devices_rest_code"),
+    )
+
+
+class ScaleReading(Base):
+    __tablename__ = "scale_readings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    restaurant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("restaurants.id"), nullable=False, index=True
+    )
+    device_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("devices.id"), nullable=False, index=True
+    )
+    item_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("items.id"), nullable=False, index=True
+    )
+    field: Mapped[str] = mapped_column(String(16), nullable=False)
+    weight_g: Mapped[float] = mapped_column(Float, nullable=False)
+    weight_kg: Mapped[float] = mapped_column(Float, nullable=False)
+    stable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    client_reading_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    measured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    entry_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    used_entry_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("daily_entries.id"), nullable=True
+    )
+    used_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "device_id", "client_reading_id", name="uq_scale_readings_dev_client_id"
+        ),
+        CheckConstraint("field IN ('opening', 'closing')", name="ck_scale_readings_field"),
+        CheckConstraint(
+            "status IN ('pending', 'used', 'dismissed')", name="ck_scale_readings_status"
         ),
     )

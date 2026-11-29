@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, ClipboardList, FileSpreadsheet, Lock, Save } from "lucide-react";
+import { AlertTriangle, ClipboardList, FileSpreadsheet, Lock, Save, Scale, X } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { ActionButton } from "../components/ActionButton";
 import { Badge } from "../components/Badge";
@@ -10,7 +10,7 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { formatQty } from "../lib/format";
 import { useFirstEnter } from "../lib/motion";
-import type { DailyEntry, EntryWarning, ItemMeta } from "../types";
+import type { DailyEntry, EntryWarning, ItemMeta, ScaleReading } from "../types";
 
 interface DraftRow {
   item_id: number;
@@ -22,6 +22,10 @@ interface DraftRow {
   delivered: string;
   closing: string;
   wasted: string;
+  openingSource: "manual" | "scale";
+  openingReadingId?: number | null;
+  closingSource: "manual" | "scale";
+  closingReadingId?: number | null;
   had_existing: boolean;
   status?: "submitted" | "approved";
   inline_error?: string;
@@ -36,11 +40,12 @@ function localTodayIso() {
 }
 
 export function DailyEntryPage() {
-  const { selectedRid, user } = useAuth();
+  const { selectedRid, selectedRestaurant, user } = useAuth();
   const { showToast } = useToast();
   const [entryDate, setEntryDate] = useState(localTodayIso);
   const [restaurantToday, setRestaurantToday] = useState(localTodayIso);
   const [rows, setRows] = useState<DraftRow[]>([]);
+  const [scaleReadings, setScaleReadings] = useState<ScaleReading[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveTick, setSaveTick] = useState(0);
@@ -81,6 +86,10 @@ export function DailyEntryPage() {
           delivered: existing ? String(existing.delivered) : "",
           closing: existing ? String(existing.closing) : "",
           wasted: existing ? String(existing.wasted) : "",
+          openingSource: existing?.opening_source || "manual",
+          openingReadingId: existing?.opening_reading_id ?? null,
+          closingSource: existing?.closing_source || "manual",
+          closingReadingId: existing?.closing_reading_id ?? null,
           had_existing: Boolean(existing),
           status: existing?.status,
         };
@@ -93,15 +102,96 @@ export function DailyEntryPage() {
     }
   };
 
+  const isSensorRestaurant = selectedRestaurant?.entry_mode === "sensor";
+
+  const fetchPendingReadings = async () => {
+    if (!selectedRid || !isSensorRestaurant) {
+      setScaleReadings([]);
+      return;
+    }
+    try {
+      const res = await api.listScaleReadings(selectedRid, { date: entryDate, status: "pending" });
+      setScaleReadings(res.readings);
+    } catch {
+      // Keep UI responsive if polling fails transiently
+    }
+  };
+
   useEffect(() => {
     void loadDay();
   }, [selectedRid, entryDate]);
 
+  useEffect(() => {
+    if (!selectedRid || !isSensorRestaurant) {
+      setScaleReadings([]);
+      return;
+    }
+    void fetchPendingReadings();
+    const timer = setInterval(() => {
+      void fetchPendingReadings();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [selectedRid, entryDate, isSensorRestaurant]);
+
   const updateField = (itemId: number, field: "opening" | "delivered" | "closing" | "wasted", val: string) => {
     if (isStaffReadOnlyDate) return;
     setRows((prev) =>
-      prev.map((r) => (r.item_id === itemId ? { ...r, [field]: val, inline_error: undefined } : r)),
+      prev.map((r) => {
+        if (r.item_id !== itemId) return r;
+        const patch: Partial<DraftRow> = { [field]: val, inline_error: undefined };
+        if (field === "opening") {
+          patch.openingSource = "manual";
+          patch.openingReadingId = null;
+        } else if (field === "closing") {
+          patch.closingSource = "manual";
+          patch.closingReadingId = null;
+        }
+        return { ...r, ...patch };
+      }),
     );
+  };
+
+  const applyScaleReading = (sr: ScaleReading) => {
+    if (isStaffReadOnlyDate) return;
+    const valStr = sr.weight_kg.toFixed(2);
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.item_id !== sr.item_id || r.status === "approved") return r;
+        if (sr.field === "opening") {
+          return {
+            ...r,
+            opening: valStr,
+            openingSource: "scale",
+            openingReadingId: sr.id,
+            inline_error: undefined,
+          };
+        }
+        return {
+          ...r,
+          closing: valStr,
+          closingSource: "scale",
+          closingReadingId: sr.id,
+          inline_error: undefined,
+        };
+      }),
+    );
+  };
+
+  const handleDismissReading = async (sr: ScaleReading) => {
+    if (!selectedRid) return;
+    try {
+      await api.dismissScaleReading(selectedRid, sr.id);
+      setScaleReadings((prev) => prev.filter((x) => x.id !== sr.id));
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Could not dismiss reading", "bad");
+    }
+  };
+
+  const formatReadingTime = (isoStr: string | null) => {
+    if (!isoStr) return "";
+    const dt = new Date(isoStr);
+    if (Number.isNaN(dt.getTime())) return "";
+    return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
   };
 
   const num = (v: string) => {
@@ -175,6 +265,10 @@ export function DailyEntryPage() {
       delivered: num(r.delivered),
       closing: num(r.closing),
       wasted: num(r.wasted),
+      opening_source: r.openingSource,
+      opening_reading_id: r.openingReadingId ?? null,
+      closing_source: r.closingSource,
+      closing_reading_id: r.closingReadingId ?? null,
     }));
 
     setSaving(true);
@@ -185,6 +279,7 @@ export function DailyEntryPage() {
       setSaveTick((k) => k + 1);
       showToast(okMsg, "ok");
       await loadDay();
+      await fetchPendingReadings();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save entries.");
       setShakeTick((k) => k + 1);
@@ -307,9 +402,16 @@ export function DailyEntryPage() {
                       ["closing", "Closing", "Enter closing"],
                       ["wasted", "Wasted", "0"],
                     ] as const
-                  ).map(([field, label, placeholder]) => (
+                  ).map(([field, label, placeholder]) => {
+                    const isFromScale =
+                      (field === "opening" && r.openingSource === "scale") ||
+                      (field === "closing" && r.closingSource === "scale");
+                    return (
                     <label key={field} className="block">
-                      <span className="ss-label">{label}</span>
+                      <span className="ss-label flex items-center justify-between gap-1">
+                        <span>{label}</span>
+                        {isFromScale && <Badge tone="info" className="text-[10px] py-0 px-1.5">from scale</Badge>}
+                      </span>
                       <input
                         type="number"
                         inputMode="decimal"
@@ -331,8 +433,53 @@ export function DailyEntryPage() {
                         </div>
                       )}
                     </label>
-                  ))}
+                    );
+                  })}
                 </div>
+
+                {isSensorRestaurant && r.unit === "kg" && !locked && (
+                  (() => {
+                    const itemReadings = (["opening", "closing"] as const)
+                      .map((f) => scaleReadings.find((sr) => sr.item_id === r.item_id && sr.field === f))
+                      .filter((x): x is ScaleReading => Boolean(x));
+                    if (itemReadings.length === 0) return null;
+                    return (
+                      <div className="space-y-1.5 pt-1">
+                        {itemReadings.map((sr) => (
+                          <div
+                            key={sr.id}
+                            className="flex items-center justify-between gap-2 rounded-ctl border border-info/30 bg-info-bg/45 px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 text-text">
+                              <Scale className="w-3.5 h-3.5 text-info shrink-0" />
+                              <span className="truncate font-medium">
+                                Scale · {sr.field === "opening" ? "Opening" : "Closing"} {sr.weight_kg.toFixed(2)} kg ·{" "}
+                                {formatReadingTime(sr.measured_at || sr.received_at)} · {sr.device_code || "SCALE"}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => applyScaleReading(sr)}
+                                className="px-2 py-0.5 rounded-ctl bg-brand text-on-brand font-semibold text-[11px]"
+                              >
+                                Use
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Dismiss reading"
+                                onClick={() => void handleDismissReading(sr)}
+                                className="p-1 rounded-ctl border border-line bg-card text-muted hover:text-text"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()
+                )}
 
                 <div className="flex items-center justify-between pt-2 border-t border-line text-xs">
                   <span className="text-muted">Live consumption</span>

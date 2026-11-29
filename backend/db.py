@@ -38,14 +38,23 @@ def init_db(target_engine=None) -> None:
 
     eng = target_engine or engine
     Base.metadata.create_all(bind=eng)
-    # Add nullable items.supplier_id on pre-existing databases safely
-    try:
-        cols = {c["name"] for c in inspect(eng).get_columns("items")}
-        if "supplier_id" not in cols:
-            with eng.begin() as conn:
-                conn.execute(text("ALTER TABLE items ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)"))
-    except Exception:
-        pass
+    # Add nullable columns safely on pre-existing databases
+    _migrations = (
+        ("items", "supplier_id", "ALTER TABLE items ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)"),
+        ("restaurants", "entry_mode", "ALTER TABLE restaurants ADD COLUMN entry_mode VARCHAR(16) NOT NULL DEFAULT 'manual'"),
+        ("daily_entries", "opening_source", "ALTER TABLE daily_entries ADD COLUMN opening_source VARCHAR(16) NOT NULL DEFAULT 'manual'"),
+        ("daily_entries", "closing_source", "ALTER TABLE daily_entries ADD COLUMN closing_source VARCHAR(16) NOT NULL DEFAULT 'manual'"),
+        ("daily_entries", "opening_reading_id", "ALTER TABLE daily_entries ADD COLUMN opening_reading_id INTEGER"),
+        ("daily_entries", "closing_reading_id", "ALTER TABLE daily_entries ADD COLUMN closing_reading_id INTEGER"),
+    )
+    for tbl, col, ddl in _migrations:
+        try:
+            cols = {c["name"] for c in inspect(eng).get_columns(tbl)}
+            if col not in cols:
+                with eng.begin() as conn:
+                    conn.execute(text(ddl))
+        except Exception:
+            pass
     if eng.dialect.name == "postgresql":
         with eng.begin() as conn:
             for table_name in sorted(Base.metadata.tables.keys()):

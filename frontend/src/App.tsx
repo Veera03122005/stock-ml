@@ -9,6 +9,7 @@ import type { Role } from "./types";
 const AlertsPage = lazy(() => import("./pages/AlertsPage").then((m) => ({ default: m.AlertsPage })));
 const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })));
 const DailyEntryPage = lazy(() => import("./pages/DailyEntryPage").then((m) => ({ default: m.DailyEntryPage })));
+const DevicesPage = lazy(() => import("./pages/DevicesPage").then((m) => ({ default: m.DevicesPage })));
 const EvaluationPage = lazy(() => import("./pages/EvaluationPage").then((m) => ({ default: m.EvaluationPage })));
 const HistoryPage = lazy(() => import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage })));
 const ImportPage = lazy(() => import("./pages/ImportPage").then((m) => ({ default: m.ImportPage })));
@@ -153,6 +154,14 @@ export function App() {
               element={
                 <RoleRoute roles={["owner"]}>
                   <RestaurantsPage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/devices"
+              element={
+                <RoleRoute roles={["owner", "manager"]}>
+                  <DevicesPage />
                 </RoleRoute>
               }
             />
