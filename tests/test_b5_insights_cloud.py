@@ -650,3 +650,27 @@ def test_postgres_engine_pool_settings_and_sequence_reset(app):
         assert int(u_next.id) > 500
     finally:
         db2.close()
+
+
+def test_seed_cloud_validation_and_confirmation(capsys):
+    import pytest
+    from backend.seed.seed_cloud import run_cloud_seed, validate_cloud_database_url
+
+    with pytest.raises(ValueError, match="sqlite://"):
+        validate_cloud_database_url("sqlite:///smartstock.db")
+
+    norm, host, db_name = validate_cloud_database_url(
+        "postgres://postgres.xyz:SuperSecretPass@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
+    )
+    assert norm.startswith("postgresql://")
+    assert host == "aws-0-ap-south-1.pooler.supabase.com"
+    assert db_name == "postgres"
+
+    with pytest.raises(RuntimeError, match="RESET CLOUD"):
+        run_cloud_seed(
+            "postgresql://postgres:SuperSecretPass@db.example.com:5432/smartstock",
+            confirmation="no",
+        )
+    out = capsys.readouterr().out
+    assert "SuperSecretPass" not in out
+    assert "db.example.com" in out
