@@ -8,7 +8,7 @@ import numpy as np
 
 from backend.auth.passwords import hash_password
 from backend.config import Config
-from backend.db import SessionLocal, init_db
+from backend.db import SessionLocal, init_db, reset_postgres_sequences
 from backend.external.geocode import geocode_city
 from backend.external.holidays import get_holiday_context, get_holidays_for_year
 from backend.external.weather import get_archive_weather
@@ -637,6 +637,7 @@ def seed_demo(skip_if_exists: bool = False) -> dict:
         )
 
         db.commit()
+        reset_postgres_sequences()
         return {
             "skipped": False,
             "demo_restaurant_id": demo_rest.id,

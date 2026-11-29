@@ -1,20 +1,48 @@
-"""Database engine, session management, and schema initialization."""
+"""Database engine, session management, and schema initialization.
+
+Note for Supabase + Render deployments:
+  Use the Supabase **Session pooler** URI (port 5432, e.g.
+  `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require`),
+  NOT the direct `db.<ref>.supabase.co` host (IPv6-only on free tier, unreachable from Render IPv4)
+  and NOT the Transaction pooler on port 6543 (incompatible with SQLAlchemy session state / prepared statements).
+"""
 
 from contextlib import contextmanager
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, scoped_session, sessionmaker
 
-from backend.config import Config
+from backend.config import Config, _normalize_database_url
 
 
 class Base(DeclarativeBase):
     """SQLAlchemy declarative base for all models."""
 
 
+def _sqlalchemy_url(database_url: str | None = None) -> str:
+    """Return SQLAlchemy engine URL, mapping bare postgres/postgresql to psycopg2 when needed."""
+    url = _normalize_database_url(database_url or Config.DATABASE_URL)
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + url[len("postgresql://") :]
+    return url
+
+
 def _make_engine(database_url: str | None = None):
-    url = database_url or Config.DATABASE_URL
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args, pool_pre_ping=True, future=True)
+    url = _sqlalchemy_url(database_url)
+    if url.startswith("sqlite"):
+        return create_engine(
+            url,
+            connect_args={"check_same_thread": False},
+            pool_pre_ping=True,
+            future=True,
+        )
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_recycle=280,
+        pool_size=5,
+        max_overflow=2,
+        future=True,
+    )
 
 
 engine = _make_engine()
@@ -75,6 +103,35 @@ def get_db():
         raise
     finally:
         session.close()
+
+
+def reset_postgres_sequences(target_engine=None) -> int:
+    """Reset PostgreSQL primary-key sequences to MAX(id) on every table with a serial id."""
+    import backend.models  # noqa: F401
+
+    eng = target_engine or engine
+    if eng.dialect.name != "postgresql":
+        return 0
+    reset_count = 0
+    with eng.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if "id" not in table.c:
+                continue
+            seq_name = conn.execute(
+                text("SELECT pg_get_serial_sequence(:tbl, 'id')"),
+                {"tbl": table.name},
+            ).scalar()
+            if not seq_name:
+                continue
+            conn.execute(
+                text(
+                    f'SELECT setval(pg_get_serial_sequence(:tbl, \'id\'), '
+                    f'COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) FROM "{table.name}"'
+                ),
+                {"tbl": table.name},
+            )
+            reset_count += 1
+    return reset_count
 
 
 def check_db_health() -> bool:

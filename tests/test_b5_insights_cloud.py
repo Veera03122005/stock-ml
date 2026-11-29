@@ -591,3 +591,62 @@ def test_production_hardening_password_min_8_and_login_rate_limit(client, monkey
         assert blocked.get_json()["error"]["code"] == "RATE_LIMITED"
     finally:
         auth_mod._LOGIN_ATTEMPTS.clear()
+
+
+def test_postgres_engine_pool_settings_and_sequence_reset(app):
+    from sqlalchemy import text
+    from backend.db import SessionLocal, _make_engine, _sqlalchemy_url, engine, reset_postgres_sequences
+    from backend.models import User
+    from backend.auth.passwords import hash_password
+
+    raw = "postgres://postgres.abc:secret@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
+    sa_url = _sqlalchemy_url(raw)
+    assert sa_url.startswith("postgresql+psycopg2://")
+    assert sa_url.endswith("?sslmode=require")
+
+    eng = _make_engine(raw)
+    try:
+        assert eng.pool.size() == 5
+        assert eng.pool._max_overflow == 2
+        assert eng.pool._recycle == 280
+        assert eng.pool._pre_ping is True
+    finally:
+        eng.dispose()
+
+    # Explicit-ID insert + reset_postgres_sequences() must avoid duplicate-key errors on next auto-ID insert
+    db = SessionLocal()
+    try:
+        db.add(
+            User(
+                id=500,
+                name="Explicit User",
+                email="explicit500@example.com",
+                password_hash=hash_password("TestPass123!"),
+                role="owner",
+                is_active=True,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    reset_count = reset_postgres_sequences()
+    if engine.dialect.name == "postgresql":
+        assert reset_count >= 10
+    else:
+        assert reset_count == 0
+
+    db2 = SessionLocal()
+    try:
+        u_next = User(
+            name="Next Auto User",
+            email="nextauto@example.com",
+            password_hash=hash_password("TestPass123!"),
+            role="owner",
+            is_active=True,
+        )
+        db2.add(u_next)
+        db2.commit()
+        assert int(u_next.id) > 500
+    finally:
+        db2.close()

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from backend.app import create_app
 from backend.config import Config
-from backend.db import SessionLocal
+from backend.db import SessionLocal, reset_postgres_sequences
 from backend.models import (
     AlertDismissal,
     AuditLog,
@@ -98,6 +98,7 @@ def reset_demo_db() -> dict:
                 | (ExternalCache.key.like(f"po_idem:{dr}:%"))
             ).delete(synchronize_session=False)
         db.commit()
+        reset_postgres_sequences()
 
         rest = db.query(Restaurant).filter(Restaurant.id == rid).first()
         today_tz = datetime.now(ZoneInfo(rest.timezone)).date()

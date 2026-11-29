@@ -1,16 +1,32 @@
-"""Pytest configuration with isolated per-test SQLite databases and offline mocks."""
+"""Pytest configuration with isolated per-test SQLite or TEST_DATABASE_URL databases and offline mocks."""
 
+import os
 import pytest
 import socket
+from sqlalchemy import text
 
 from backend.app import create_app
 from backend.config import Config
-from backend.db import SessionLocal, engine
+from backend.db import SessionLocal, configure_db, engine
 from backend.external import geocode as _geocode_mod
 from backend.external import weather as _weather_mod
 from tests.fixtures.sample_data import seed_test_world
 
 ORIGINAL_GEOCODE_CITY = _geocode_mod.geocode_city
+
+
+def _reset_postgres_schema(db_url: str) -> None:
+    """Drop and recreate public schema so every test begins on a clean Postgres DB."""
+    from sqlalchemy import create_engine
+    from backend.db import _sqlalchemy_url
+
+    tmp_eng = create_engine(_sqlalchemy_url(db_url), future=True)
+    try:
+        with tmp_eng.begin() as conn:
+            conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
+    finally:
+        tmp_eng.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -50,11 +66,24 @@ def mock_external_network(monkeypatch):
 
 @pytest.fixture()
 def app(tmp_path):
-    db_file = tmp_path / "test_smartstock.db"
-    flask_app = create_app({"TESTING": True, "DATABASE_URL": f"sqlite:///{db_file.as_posix()}"})
+    test_db_url = os.getenv("TEST_DATABASE_URL", "").strip()
+    if test_db_url:
+        configure_db(test_db_url)
+        from backend.db import engine as current_engine
+
+        if current_engine.dialect.name == "postgresql":
+            SessionLocal.remove()
+            current_engine.dispose()
+            _reset_postgres_schema(test_db_url)
+        flask_app = create_app({"TESTING": True, "DATABASE_URL": test_db_url})
+    else:
+        db_file = tmp_path / "test_smartstock.db"
+        flask_app = create_app({"TESTING": True, "DATABASE_URL": f"sqlite:///{db_file.as_posix()}"})
     yield flask_app
+    from backend.db import engine as active_engine
+
     SessionLocal.remove()
-    engine.dispose()
+    active_engine.dispose()
 
 
 @pytest.fixture()
